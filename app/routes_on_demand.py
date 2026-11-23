@@ -1740,9 +1740,16 @@ async def candidatar_se_cadeira_acionada(
     return _serializar_cadeira_acionada(vaga, eta_min_usuario_atual=eta_min)
 
 
+class RecusarVagaRequest(BaseModel):
+    """'Recusar vaga' (freelancer selecionado numa diaria): motivo obrigatorio."""
+    motivo: Optional[str] = None            # chave de app/vagas_selecao.py MOTIVOS_RECUSA
+    motivo_detalhe: Optional[str] = None    # obrigatorio quando motivo = "outro"
+
+
 @router.post("/cadeiras-acionadas/{vaga_id}/recusar", response_model=CadeiraAcionadaResponse, status_code=200)
 async def recusar_vaga_enviada(
     vaga_id: int,
+    request: Optional[RecusarVagaRequest] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
@@ -1759,7 +1766,13 @@ async def recusar_vaga_enviada(
 
     vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga_id).first()
     if vaga and vaga.status == STATUS_AGUARDANDO_CONFIRMACAO and vaga.barbeiro_id == current_user.id:
-        return await _recusar_selecao(db, current_user, vaga)
+        return await _recusar_selecao(db, current_user, vaga, request)
+    if vaga and vaga.barbeiro_id == current_user.id and vaga.status in (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA):
+        # Depois de confirmar vale o fluxo de desistencia (regra propria), nunca a recusa.
+        raise HTTPException(
+            status_code=409,
+            detail="Você já confirmou esta diária. Para não ir, use \"Desistir da diária\".",
+        )
     if not vaga or vaga.convidado_id != current_user.id:
         raise HTTPException(status_code=404, detail="Vaga nao encontrada")
 
@@ -1802,10 +1815,15 @@ async def recusar_vaga_enviada(
     return _serializar_cadeira_acionada(vaga)
 
 
-async def _recusar_selecao(db: Session, freelancer: Usuario, vaga: CadeiraAcionada):
+async def _recusar_selecao(db: Session, freelancer: Usuario, vaga: CadeiraAcionada,
+                           request: Optional[RecusarVagaRequest] = None):
     """RECUSAR VAGA depois de selecionado: registra, libera o credito e avisa o dono."""
     from app import vagas_selecao as sel
     from app.cobrancas import candidatura_vaga
+
+    motivo, motivo_detalhe = sel.validar_motivo_recusa(
+        request.motivo if request else None, request.motivo_detalhe if request else None
+    )
 
     direta = vaga.convidado_id is not None
     destino = STATUS_RECUSADA if direta else STATUS_ABERTA
@@ -1828,7 +1846,7 @@ async def _recusar_selecao(db: Session, freelancer: Usuario, vaga: CadeiraAciona
     candidatura = sel.candidatura_de(db, vaga.id, freelancer.id)
     sel.marcar(candidatura, sel.RECUSADO_PELO_FREELANCER)
     sel.registrar_evento(db, vaga, freelancer.id, sel.EVENTO_RECUSADO, STATUS_AGUARDANDO_CONFIRMACAO, destino,
-                         freelancer.id, candidatura)
+                         freelancer.id, candidatura, motivo=motivo, motivo_detalhe=motivo_detalhe)
     # So o credito de quem recusou volta a ficar livre (nao consumido); os demais candidatos
     # continuam na disputa com o credito vinculado.
     candidatura_vaga.liberar_creditos_da_vaga(db, vaga.id, "Você recusou a vaga", somente_freelancer_id=freelancer.id)
@@ -1841,7 +1859,10 @@ async def _recusar_selecao(db: Session, freelancer: Usuario, vaga: CadeiraAciona
             usuario_id=barbearia.usuario_id,
             titulo="Freelancer recusou a diária",
             mensagem=(
-                f"{freelancer.nome} recusou a seleção para a diária de {sel.texto_dia(vaga)}. "
+                f"{freelancer.nome} recusou a seleção para a diária de {sel.texto_dia(vaga)}"
+                + (f" na {barbearia.nome}" if barbearia.nome else "")
+                + (f" (Cadeira {vaga.cadeira.numero})" if vaga.cadeira and vaga.cadeira.numero else "")
+                + f". Motivo: {sel.texto_motivo(motivo, motivo_detalhe, sel.EVENTO_RECUSADO)}. "
                 + ("A cadeira voltou a ficar livre." if direta else "Você pode escolher outro candidato.")
             ),
             tipo="vaga_recusada",

@@ -35,8 +35,15 @@ def _confirmar(http, vaga_id, fh):
     return http.post(f"{BASE}/{vaga_id}/confirmar-diaria", headers=fh)
 
 
-def _recusar(http, vaga_id, fh):
-    return http.post(f"{BASE}/{vaga_id}/recusar", headers=fh)
+def _recusar(http, vaga_id, fh, motivo="nao_comparecer", detalhe=None):
+    corpo = {"motivo": motivo, "motivo_detalhe": detalhe}
+    return http.post(f"{BASE}/{vaga_id}/recusar", json=corpo, headers=fh)
+
+
+def _minhas_selecoes(http, fh):
+    r = http.get("/api/v1/vagas/minhas-selecoes", headers=fh)
+    assert r.status_code == 200, r.text
+    return [v["id"] for v in r.json()]
 
 
 def _cancelar(http, loja, vaga_id, motivo="imprevisto", detalhe=None, confirmar_chegada=False):
@@ -393,3 +400,113 @@ def test_vaga_relampago_segue_fluxo_antigo(ambiente):
     r = _selecionar(http, loja, vaga_id, fid)
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "ocupada_por_barbeiro"
+
+
+# ---------------------------------------------------------------- "Recusar vaga" (freelancer)
+
+def test_recusar_vaga_motivo_notificacao_e_historico(ambiente):
+    http, mp = ambiente
+    loja, (vaga_id,), fid, fh = _candidato_pago(http, mp)
+    _selecionar(http, loja, vaga_id, fid)
+    assert vaga_id in _minhas_selecoes(http, fh)  # cartão "Você foi escolhido"
+
+    r = _recusar(http, vaga_id, fh, motivo="outro", detalhe="Vou viajar")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "disponivel"  # anúncio continua, dono escolhe outro
+    assert vaga_id not in _minhas_selecoes(http, fh)  # cartão some
+    assert _status_candidatura(vaga_id, fid) == RECUSADO_PELO_FREELANCER
+
+    aviso = _notificacoes(loja["dono_id"], "vaga_recusada")
+    assert len(aviso) == 1
+    msg = aviso[0].mensagem
+    numero = _vaga(vaga_id).cadeira.numero
+    for trecho in (_usuario_db(fid).nome, "Barbearia dono@t.com", f"(Cadeira {numero})", "Motivo: Vou viajar"):
+        assert trecho in msg, (trecho, msg)
+
+    ev = _eventos(vaga_id)[-1]
+    assert (ev.tipo, ev.estado_anterior, ev.motivo, ev.motivo_detalhe, ev.autor_id) == (
+        "RECUSADO_PELO_FREELANCER", "aguardando_confirmacao", "outro", "Vou viajar", fid)
+    assert ev.criado_em is not None and ev.credito_devolvido is None
+
+    _, admin_h = _usuario("admin", "adm@t.com")
+    adm = http.get(f"{ADMIN_EVENTOS}?vaga_id={vaga_id}&tipo=RECUSADO_PELO_FREELANCER", headers=admin_h).json()
+    assert adm[0]["motivo_texto"] == "Vou viajar" and adm[0]["freelancer_nome"] == _usuario_db(fid).nome
+
+    # Crédito não consumido segue livre; nenhuma cobrança nova.
+    ext = _assert_consistente(http, fid, fh)
+    assert ext["saldo"] == 3.0 and ext["livre"] == 3.0
+    assert "CREDITO_CONSUMIDO" not in [m["tipo"] for m in ext["movimentos"]]
+    assert _contar(models.Cobranca) == 1
+
+
+def test_recusar_vaga_exige_motivo(ambiente):
+    http, mp = ambiente
+    loja, (vaga_id,), fid, fh = _candidato_pago(http, mp)
+    _selecionar(http, loja, vaga_id, fid)
+    assert http.post(f"{BASE}/{vaga_id}/recusar", headers=fh).status_code == 400
+    assert _recusar(http, vaga_id, fh, motivo="qualquer").status_code == 400
+    assert _recusar(http, vaga_id, fh, motivo="outro").status_code == 400  # sem descrição
+    assert _vaga(vaga_id).status == "aguardando_confirmacao"
+    assert _notificacoes(loja["dono_id"], "vaga_recusada") == []
+    m = _recusar(http, vaga_id, fh, motivo="distancia")
+    assert m.status_code == 200
+    assert "Distância ou deslocamento" in _notificacoes(loja["dono_id"], "vaga_recusada")[0].mensagem
+
+
+def test_recusar_vaga_so_o_proprio_freelancer_e_sem_duplicar(ambiente):
+    http, mp = ambiente
+    loja, (vaga_id,), fid, fh = _candidato_pago(http, mp)
+    outro_id, outro_h = _freelancer("outro@t.com", dias_de_cadastro=2)
+    assert http.post(f"{BASE}/{vaga_id}/candidatar-se", headers=outro_h).status_code == 200
+    _selecionar(http, loja, vaga_id, fid)
+
+    assert _recusar(http, vaga_id, outro_h).status_code == 404  # seleção de outra conta
+    assert http.post(f"{BASE}/{vaga_id}/recusar", json={"motivo": "horario"}, headers=loja["headers"]).status_code == 403
+    assert _vaga(vaga_id).status == "aguardando_confirmacao"
+
+    assert _recusar(http, vaga_id, fh).status_code == 200
+    for _ in range(3):  # cliques repetidos
+        assert _recusar(http, vaga_id, fh).status_code in (404, 409)
+    assert len(_notificacoes(loja["dono_id"], "vaga_recusada")) == 1
+    assert len([e for e in _eventos(vaga_id) if e.tipo == "RECUSADO_PELO_FREELANCER"]) == 1
+    ext = _assert_consistente(http, fid, fh)
+    assert ext["saldo"] == 3.0 and ext["livre"] == 3.0
+    # O outro candidato segue na disputa.
+    assert _status_candidatura(vaga_id, outro_id) == "CANDIDATURA_ENVIADA"
+
+
+def test_recusar_vaga_nao_mexe_em_outras_candidaturas_nem_no_chat(ambiente):
+    http, mp = ambiente
+    loja, (v1, v2), fid, fh = _candidato_pago(http, mp, vagas=2)
+    _pagar_candidatura(http, mp, v2, fh)
+    _selecionar(http, loja, v1, fid)
+    _selecionar(http, loja, v2, fid)
+
+    assert _recusar(http, v1, fh).status_code == 200
+    assert _vaga(v2).status == "aguardando_confirmacao"
+    assert _status_candidatura(v2, fid) == SELECIONADO_AGUARDANDO_CONFIRMACAO
+    assert _minhas_selecoes(http, fh) == [v2]
+    ext = _assert_consistente(http, fid, fh)
+    assert [c["vaga_id"] for c in ext["creditos_vinculados"]] == [v2]
+    # Chat da seleção que continua ativa funciona dos dois lados.
+    chat = f"/api/v1/vagas/{v2}/chat"
+    assert http.post(chat, json={"mensagem": "oi"}, headers=fh).status_code == 201
+    assert http.get(chat, headers=loja["headers"]).status_code == 200
+
+
+def test_depois_de_confirmar_recusa_vira_desistencia(ambiente):
+    http, mp = ambiente
+    loja, (vaga_id,), fid, fh = _candidato_pago(http, mp)
+    _selecionar(http, loja, vaga_id, fid)
+    assert _confirmar(http, vaga_id, fh).status_code == 200
+
+    r = _recusar(http, vaga_id, fh)
+    assert r.status_code == 409 and "Desistir da diária" in r.json()["detail"]
+    assert _vaga(vaga_id).status == "aguardando_desbloqueio"
+    assert _status_candidatura(vaga_id, fid) == CONFIRMADO
+
+    # Fluxo de desistência preservado: encerra, crédito consumido NÃO volta.
+    d = http.post(f"{BASE}/{vaga_id}/desistir-diaria", json={"motivo": "Imprevisto"}, headers=fh)
+    assert d.status_code == 200, d.text
+    assert _status_candidatura(vaga_id, fid) == DESISTENCIA_PELO_FREELANCER
+    assert _extrato(http, fh)["saldo"] == 0.0

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, XCircle } from 'lucide-react';
 import ChatVaga from './ChatVaga';
 import {
   aoReceberMensagemVaga,
   buscarMinhasSelecoes,
   confirmarDiaria,
   desistirDiaria,
+  MOTIVOS_RECUSAR_VAGA,
   recusarSelecao,
   textoPercentual,
 } from '../utils/vagas';
@@ -25,6 +26,8 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
   const [chatVaga, setChatVaga] = useState(null);
   const [acao, setAcao] = useState(null); // `${tipo}-${vagaId}` em andamento
   const [desistencia, setDesistencia] = useState(null); // { vaga, motivo }
+  // "Recusar vaga": { vaga, etapa: 'motivo' | 'confirmar', motivo, detalhe }
+  const [recusa, setRecusa] = useState(null);
 
   const avisar = (texto, tipo) => (notify ? notify(texto, tipo) : null);
 
@@ -67,9 +70,20 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
     'Diária confirmada! O proprietário foi avisado.',
   );
 
-  const recusar = (vaga) => {
-    if (!window.confirm(`Recusar a diária da ${vaga.barbearia_nome}? O proprietário poderá escolher outro freelancer.`)) return;
-    executar(`recusar-${vaga.id}`, () => recusarSelecao(API_URL, token, vaga.id), 'Vaga recusada. Seu crédito continua disponível.');
+  const motivoRecusaValido = (r) => !!r?.motivo && (r.motivo !== 'outro' || r.detalhe.trim().length > 0);
+  const textoMotivoRecusa = (r) => {
+    const base = MOTIVOS_RECUSAR_VAGA.find((m) => m.valor === r.motivo)?.texto;
+    return r.motivo === 'outro' && r.detalhe.trim() ? r.detalhe.trim() : base;
+  };
+
+  const concluirRecusa = () => {
+    const { vaga, motivo, detalhe } = recusa;
+    setRecusa(null);
+    executar(
+      `recusar-${vaga.id}`,
+      () => recusarSelecao(API_URL, token, vaga.id, { motivo, motivo_detalhe: motivo === 'outro' ? detalhe.trim() : null }),
+      'Vaga recusada. O proprietário foi avisado e seu crédito continua disponível.',
+    );
   };
 
   const concluirDesistencia = () => {
@@ -86,7 +100,7 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
 
   return (
     <div className="rounded-2xl border border-emerald-600/40 bg-emerald-950/10 p-4 space-y-2" data-testid="minhas-vagas">
-      <p className="text-xs font-bold text-emerald-300 uppercase tracking-wide">Você foi selecionado</p>
+      <p className="text-xs font-bold text-emerald-300 uppercase tracking-wide">Você foi escolhido</p>
       {vagas.map((vaga) => {
         const pendente = vaga.status === 'aguardando_confirmacao';
         const aguardandoChegada = vaga.status === 'aguardando_desbloqueio';
@@ -123,24 +137,24 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
             </div>
 
             {pendente && (
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   data-testid="confirmar-diaria"
                   onClick={() => confirmar(vaga)}
                   disabled={!!acao}
-                  className="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50"
+                  className="flex-1 min-w-[130px] rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                   CONFIRMAR DIÁRIA
                 </button>
                 <button
                   type="button"
                   data-testid="recusar-vaga"
-                  onClick={() => recusar(vaga)}
+                  onClick={() => setRecusa({ vaga, etapa: 'motivo', motivo: '', detalhe: '' })}
                   disabled={!!acao}
-                  className="flex-1 rounded-lg border border-red-600/50 px-3 py-2 text-xs font-black text-red-300 hover:bg-red-600/10 disabled:opacity-50"
+                  className="flex-1 min-w-[130px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white hover:bg-red-500 disabled:opacity-50"
                 >
-                  RECUSAR VAGA
+                  <XCircle size={14} /> Recusar vaga
                 </button>
               </div>
             )}
@@ -159,6 +173,73 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
           </div>
         );
       })}
+
+      {recusa && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" data-testid="modal-recusar-vaga">
+          <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl border border-zinc-700 bg-zinc-900 p-4 space-y-3">
+            <p className="text-sm font-black text-white">Recusar vaga</p>
+            {recusa.etapa === 'motivo' ? (
+              <>
+                <p className="text-xs text-zinc-300">
+                  Tem certeza de que deseja recusar esta vaga? O proprietário da barbearia será notificado.
+                </p>
+                <p className="text-[11px] font-bold text-zinc-400 uppercase">Motivo (obrigatório)</p>
+                <div className="space-y-1.5">
+                  {MOTIVOS_RECUSAR_VAGA.map((m) => (
+                    <label key={m.valor} className="flex items-center gap-2 text-xs text-zinc-200">
+                      <input
+                        type="radio"
+                        name="motivo-recusar-vaga"
+                        value={m.valor}
+                        checked={recusa.motivo === m.valor}
+                        onChange={() => setRecusa((r) => ({ ...r, motivo: m.valor }))}
+                      />
+                      {m.texto}
+                    </label>
+                  ))}
+                </div>
+                {recusa.motivo === 'outro' && (
+                  <textarea
+                    value={recusa.detalhe}
+                    onChange={(e) => setRecusa((r) => ({ ...r, detalhe: e.target.value.slice(0, 500) }))}
+                    placeholder="Descreva o motivo"
+                    rows={3}
+                    className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
+                  />
+                )}
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setRecusa(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white">
+                    Voltar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!motivoRecusaValido(recusa)}
+                    onClick={() => setRecusa((r) => ({ ...r, etapa: 'confirmar' }))}
+                    className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white disabled:opacity-40"
+                  >
+                    Continuar
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-zinc-300">
+                  Confirma a recusa da diária da <b>{recusa.vaga.barbearia_nome}</b>? Motivo: {textoMotivoRecusa(recusa)}.
+                  {' '}Seu crédito de candidatura continua disponível.
+                </p>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => setRecusa((r) => ({ ...r, etapa: 'motivo' }))} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white">
+                    Voltar
+                  </button>
+                  <button type="button" data-testid="confirmar-recusa" onClick={concluirRecusa} className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white">
+                    Sim, recusar vaga
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {desistencia && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">

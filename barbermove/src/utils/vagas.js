@@ -108,7 +108,18 @@ export const MOTIVOS_CANCELAR_SELECAO = [
 // Freelancer selecionado numa diária: confirmar, recusar (mesma rota de recusar) ou desistir depois.
 export const confirmarDiaria = (apiBase, token, vagaId) =>
   requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/confirmar-diaria`, { method: 'POST' });
-export const recusarSelecao = recusarVagaDireta;
+// "Recusar vaga" (selecionado, antes de confirmar): { motivo, motivo_detalhe } — o backend exige o motivo.
+export const recusarSelecao = (apiBase, token, vagaId, dados) =>
+  requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/recusar`, enviarJson(dados));
+// Motivos do "Recusar vaga" (mesmas chaves de app/vagas_selecao.py MOTIVOS_RECUSA).
+export const MOTIVOS_RECUSAR_VAGA = [
+  { valor: 'nao_comparecer', texto: 'Não poderei comparecer nesse dia' },
+  { valor: 'outra_diaria', texto: 'Consegui outra diária' },
+  { valor: 'horario', texto: 'Horário incompatível' },
+  { valor: 'distancia', texto: 'Distância ou deslocamento' },
+  { valor: 'condicoes', texto: 'Condições da diária não atendem à minha disponibilidade' },
+  { valor: 'outro', texto: 'Outro motivo' },
+];
 export const desistirDiaria = (apiBase, token, vagaId, motivo) =>
   requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/desistir-diaria`, {
     method: 'POST',

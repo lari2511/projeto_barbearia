@@ -45,26 +45,45 @@ MOTIVOS_CANCELAMENTO = {
     "programacao": "Problema na programação da diária",
     "outro": "Outro motivo",
 }
+# "Recusar vaga" (freelancer selecionado, antes de confirmar a diária).
+MOTIVOS_RECUSA = {
+    "nao_comparecer": "Não poderei comparecer nesse dia",
+    "outra_diaria": "Consegui outra diária",
+    "horario": "Horário incompatível",
+    "distancia": "Distância ou deslocamento",
+    "condicoes": "Condições da diária não atendem à minha disponibilidade",
+    "outro": "Outro motivo",
+}
 TAMANHO_MAXIMO_DETALHE = 500
+
+
+def _validar_motivo(motivos: dict, motivo: Optional[str], detalhe: Optional[str], acao: str) -> Tuple[str, Optional[str]]:
+    codigo = (motivo or "").strip()
+    if codigo not in motivos:
+        raise HTTPException(status_code=400, detail=f"Informe o motivo {acao}.")
+    texto = (detalhe or "").strip()[:TAMANHO_MAXIMO_DETALHE] or None
+    if codigo == "outro" and not texto:
+        raise HTTPException(status_code=400, detail="Descreva o motivo.")
+    return codigo, texto
 
 
 def validar_motivo_cancelamento(motivo: Optional[str], detalhe: Optional[str]) -> Tuple[str, Optional[str]]:
     """Motivo obrigatório do "Cancelar seleção"; "outro" exige a descrição."""
-    codigo = (motivo or "").strip()
-    if codigo not in MOTIVOS_CANCELAMENTO:
-        raise HTTPException(status_code=400, detail="Informe o motivo do cancelamento da seleção.")
-    texto = (detalhe or "").strip()[:TAMANHO_MAXIMO_DETALHE] or None
-    if codigo == "outro" and not texto:
-        raise HTTPException(status_code=400, detail="Descreva o motivo do cancelamento.")
-    return codigo, texto
+    return _validar_motivo(MOTIVOS_CANCELAMENTO, motivo, detalhe, "do cancelamento da seleção")
 
 
-def texto_motivo(codigo: Optional[str], detalhe: Optional[str]) -> Optional[str]:
+def validar_motivo_recusa(motivo: Optional[str], detalhe: Optional[str]) -> Tuple[str, Optional[str]]:
+    """Motivo obrigatório do "Recusar vaga"; "outro" exige a descrição."""
+    return _validar_motivo(MOTIVOS_RECUSA, motivo, detalhe, "da recusa")
+
+
+def texto_motivo(codigo: Optional[str], detalhe: Optional[str], tipo: Optional[str] = None) -> Optional[str]:
     if not codigo:
         return detalhe
+    motivos = MOTIVOS_RECUSA if tipo == EVENTO_RECUSADO else MOTIVOS_CANCELAMENTO
     if codigo == "outro":
-        return detalhe or MOTIVOS_CANCELAMENTO["outro"]
-    base = MOTIVOS_CANCELAMENTO.get(codigo, codigo)
+        return detalhe or motivos["outro"]
+    base = motivos.get(codigo, codigo)
     return f"{base} — {detalhe}" if detalhe else base
 
 
@@ -135,7 +154,7 @@ def serializar_evento(e: models.EventoSelecaoVaga) -> dict:
         "estado_anterior": e.estado_anterior,
         "estado_novo": e.estado_novo,
         "motivo": e.motivo,
-        "motivo_texto": texto_motivo(e.motivo, e.motivo_detalhe),
+        "motivo_texto": texto_motivo(e.motivo, e.motivo_detalhe, e.tipo),
         "motivo_detalhe": e.motivo_detalhe,
         "dia_diaria": e.dia_diaria.isoformat() if e.dia_diaria else None,
         "credito_devolvido": e.credito_devolvido,
