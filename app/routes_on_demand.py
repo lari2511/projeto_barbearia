@@ -13,6 +13,8 @@ Este módulo implementa:
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_
+import logging
+
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime, timedelta
@@ -33,9 +35,13 @@ from app.vagas import (
     STATUS_CANCELADA,
     STATUS_OCUPADA,
     STATUS_RECUSADA,
+    STATUS_AGUARDANDO_CONFIRMACAO,
+    STATUS_DESISTENCIA,
     TIPO_VAGA_DIARIA,
     aplicar_freelancer_na_cadeira,
     cadeira_esta_bloqueada,
+    dia_da_diaria,
+    diaria_confirmada_no_dia,
     fim_do_dia_utc,
     cadeiras_vencidas,
     limites_de_anuncio,
@@ -44,6 +50,7 @@ from app.vagas import (
 )
 
 router = APIRouter(prefix="/api/v1/on-demand", tags=["on-demand"])
+logger = logging.getLogger(__name__)
 
 # ============================================================================
 # 🔧 UTILIDADES
@@ -370,8 +377,10 @@ def _calcular_eta_minutos(origem_lat: float, origem_lon: float, destino_lat: flo
 
 def _expirar_vagas_vencidas(db: Session) -> None:
     agora = datetime.utcnow()
+    # Selecao sem resposta do freelancer tambem vence no fim do dia (credito volta a ficar livre
+    # na reconciliacao de candidatura_vaga).
     vagas = db.query(CadeiraAcionada).filter(
-        CadeiraAcionada.status == "disponivel",
+        CadeiraAcionada.status.in_(["disponivel", STATUS_AGUARDANDO_CONFIRMACAO]),
         CadeiraAcionada.expira_em.isnot(None),
         CadeiraAcionada.expira_em <= agora,
     ).all()
@@ -1443,13 +1452,31 @@ async def listar_cadeiras_acionadas_minhas(
     return [_serializar_cadeira_acionada(vaga) for vaga in vagas]
 
 
+class CancelarVagaRequest(BaseModel):
+    """'Cancelar seleção' (diária com freelancer selecionado): motivo obrigatório."""
+    motivo: Optional[str] = None            # chave de app/vagas_selecao.py MOTIVOS_CANCELAMENTO
+    motivo_detalhe: Optional[str] = None    # obrigatório quando motivo = "outro"
+    confirmar_chegada: bool = False         # confirmação reforçada: freelancer já está na barbearia
+
+
 @router.post("/cadeiras-acionadas/{vaga_id}/cancelar", response_model=CadeiraAcionadaResponse, status_code=200)
 async def cancelar_cadeira_acionada(
     vaga_id: int,
+    request: Optional[CancelarVagaRequest] = None,
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
-    """Barbearia cancela vaga ainda disponivel ou dispensa o escolhido antes do desbloqueio."""
+    """
+    Barbearia cancela a vaga ainda aberta ou "Cancela a seleção" do freelancer:
+    A) selecionado, sem confirmar (aguardando_confirmacao): crédito dele volta a ficar livre.
+    B) diária confirmada (aguardando_desbloqueio): R$ 3,00 consumidos voltam ao saldo, uma vez.
+    C) freelancer já na barbearia (ocupada_por_barbeiro, só diária): exige confirmar_chegada;
+       registra e devolve o crédito; a presença não é alterada (sem multa/penalidade).
+    Na diária com freelancer selecionado o motivo é obrigatório. Tudo vai para EventoSelecaoVaga.
+    """
+    from app import vagas_selecao as sel
+    from app.cobrancas import candidatura_vaga
+
     if current_user.tipo != "barbearia":
         raise HTTPException(status_code=403, detail="Apenas barbearias podem cancelar vaga")
 
@@ -1464,22 +1491,79 @@ async def cancelar_cadeira_acionada(
     if vaga.barbearia_id != barbearia.id:
         raise HTTPException(status_code=403, detail="Vaga nao pertence a esta barbearia")
 
-    if vaga.status not in (STATUS_ABERTA, STATUS_AGUARDANDO_DESBLOQUEIO):
+    vaga_diaria = vaga.tipo_servico == TIPO_VAGA_DIARIA
+    cancelaveis = [STATUS_ABERTA, STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO]
+    if vaga_diaria:
+        cancelaveis.append(STATUS_OCUPADA)
+    if vaga.status not in cancelaveis:
         raise HTTPException(status_code=409, detail=f"Vaga nao pode ser cancelada (status: {vaga.status})")
 
-    if vaga.status == STATUS_AGUARDANDO_DESBLOQUEIO and vaga.barbeiro_id:
+    status_anterior = vaga.status
+    freelancer_id = vaga.barbeiro_id if status_anterior != STATUS_ABERTA else None
+    motivo = motivo_detalhe = None
+    if vaga_diaria and freelancer_id:
+        motivo, motivo_detalhe = sel.validar_motivo_cancelamento(
+            request.motivo if request else None, request.motivo_detalhe if request else None
+        )
+        if status_anterior == STATUS_OCUPADA and not (request and request.confirmar_chegada):
+            raise HTTPException(
+                status_code=409,
+                detail="O freelancer já confirmou a presença na barbearia. Confirme novamente para cancelar a seleção.",
+            )
+
+    # Muda o status so se ainda estiver como lido: cancelamento repetido/concorrente vira 409
+    # e a devolucao do credito acontece uma unica vez (mesma transacao do historico).
+    atualizado = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.id == vaga_id,
+        CadeiraAcionada.status == status_anterior,
+    ).update(
+        {CadeiraAcionada.status: STATUS_CANCELADA, CadeiraAcionada.atualizado_em: datetime.utcnow()},
+        synchronize_session=False,
+    )
+    if atualizado == 0:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
+
+    freelancer = db.query(Usuario).filter(Usuario.id == freelancer_id).first() if freelancer_id else None
+    if freelancer_id:
+        devolvido = None
+        if status_anterior in (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA):
+            # Confirmada (ou já na cadeira): os R$ 3,00 consumidos voltam ao saldo, uma vez.
+            credito = candidatura_vaga.devolver_no_cancelamento(db, freelancer_id, vaga.id)
+            devolvido = float(credito.valor) if credito is not None else None
+        # Antes da confirmação o crédito não foi consumido: liberar_creditos_da_vaga (abaixo).
+
+        candidatura = sel.candidatura_de(db, vaga.id, freelancer_id)
+        sel.marcar(candidatura, sel.CANCELADO_PELO_PROPRIETARIO)
+        sel.registrar_evento(db, vaga, current_user.id, sel.EVENTO_CANCELADO, status_anterior, STATUS_CANCELADA,
+                             freelancer_id, candidatura, motivo=motivo, motivo_detalhe=motivo_detalhe,
+                             credito_devolvido=devolvido)
+        motivo_texto = sel.texto_motivo(motivo, motivo_detalhe)
+        if vaga_diaria:
+            cadeira_txt = f" (Cadeira {vaga.cadeira.numero})" if vaga.cadeira and vaga.cadeira.numero else ""
+            mensagem = (f"{barbearia.nome} cancelou a sua seleção para a diária de {sel.texto_dia(vaga)}{cadeira_txt}."
+                        + (f" Motivo: {motivo_texto}." if motivo_texto else "")
+                        + (" Os R$ 3,00 voltaram para os seus créditos." if devolvido else ""))
+            titulo = "Seleção cancelada pelo proprietário"
+        else:
+            mensagem = f"{barbearia.nome} cancelou a vaga para a qual você tinha sido escolhido."
+            titulo = "Vaga de cadeira cancelada"
         db.add(Notificacao(
-            usuario_id=vaga.barbeiro_id,
-            titulo="Vaga de cadeira cancelada",
-            mensagem=f"{barbearia.nome} cancelou a vaga para a qual você tinha sido escolhido.",
-            tipo="vaga_encerrada",
+            usuario_id=freelancer_id,
+            titulo=titulo,
+            mensagem=mensagem,
+            tipo="vaga_selecao_cancelada" if vaga_diaria else "vaga_encerrada",
             referencia_id=vaga.id,
         ))
+    # Candidatos nao escolhidos (e o selecionado antes de confirmar): credito volta a ficar livre.
+    candidatura_vaga.liberar_creditos_da_vaga(db, vaga.id, "Proprietário cancelou a vaga")
 
-    vaga.status = STATUS_CANCELADA
-    vaga.atualizado_em = datetime.utcnow()
     db.commit()
-    db.refresh(vaga)
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga_id).first()
+
+    if freelancer is not None and vaga_diaria:
+        _push(freelancer, "Seleção cancelada pelo proprietário",
+              f"{barbearia.nome} cancelou a sua seleção para a diária.", barbearia.nome)
 
     await broadcast_event(
         "cadeira_acionada_fechada",
@@ -1628,8 +1712,11 @@ async def candidatar_se_cadeira_acionada(
     if not candidatura_existente(db, vaga_id, current_user.id):
         from app.cobrancas import candidatura_vaga
 
-        credito = None
-        if candidatura_vaga.exige_pagamento(db, current_user, vaga):
+        # Taxa ja paga nesta vaga (candidatura removida e refeita): reaproveita o mesmo credito.
+        credito = candidatura_vaga.credito_da_vaga(db, current_user.id, vaga.id, travar=True)
+        if credito is None and candidatura_vaga.exige_pagamento(db, current_user, vaga):
+            # Credito de vaga encerrada volta a ficar livre antes de procurar um.
+            candidatura_vaga.reconciliar(db, current_user.id)
             credito = candidatura_vaga.credito_disponivel(db, current_user.id, travar=True)
             if credito is None:
                 db.rollback()
@@ -1637,7 +1724,8 @@ async def candidatar_se_cadeira_acionada(
 
         candidatura = registrar_candidatura(db, current_user, vaga, barbearia)
         if credito is not None:
-            candidatura_vaga.consumir_credito(credito, vaga.id, candidatura.id)
+            # Vincula (nao consome): o credito so e usado quando o dono escolher o freelancer.
+            candidatura_vaga.vincular(db, credito, vaga.id, candidatura.id)
         db.commit()
 
         avisar_dono_por_push(db, current_user.nome, barbearia)
@@ -1658,13 +1746,20 @@ async def recusar_vaga_enviada(
     db: Session = Depends(get_db),
     current_user: Usuario = Depends(get_current_user)
 ):
-    """Freelancer convidado recusa a vaga enviada direto: a vaga encerra e a cadeira volta a ficar livre."""
+    """
+    Freelancer recusa:
+    - a SELECAO de uma diaria (vaga aguardando_confirmacao com ele): RECUSAR VAGA. Anuncio volta a
+      ficar aberto para o dono escolher outro candidato; vaga enviada direto encerra. Credito livre.
+    - a vaga enviada direto ainda aberta: a vaga encerra e a cadeira volta a ficar livre.
+    """
     if current_user.tipo != "barbeiro":
         raise HTTPException(status_code=403, detail="Apenas freelancers podem recusar vagas")
 
     _expirar_vagas_vencidas(db)
 
     vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga_id).first()
+    if vaga and vaga.status == STATUS_AGUARDANDO_CONFIRMACAO and vaga.barbeiro_id == current_user.id:
+        return await _recusar_selecao(db, current_user, vaga)
     if not vaga or vaga.convidado_id != current_user.id:
         raise HTTPException(status_code=404, detail="Vaga nao encontrada")
 
@@ -1678,7 +1773,9 @@ async def recusar_vaga_enviada(
     if atualizado == 0:
         raise HTTPException(status_code=409, detail=f"Esta vaga nao pode mais ser recusada (status: {vaga.status})")
 
-    # Recusou depois de aceitar: a candidatura deixa de valer.
+    # Recusou depois de aceitar: a candidatura deixa de valer e o credito pago volta a ficar livre.
+    from app.cobrancas import candidatura_vaga
+    candidatura_vaga.liberar_creditos_da_vaga(db, vaga_id, "Você recusou a vaga enviada")
     db.query(CadeiraAcionadaCandidatura).filter(
         CadeiraAcionadaCandidatura.vaga_id == vaga_id,
         CadeiraAcionadaCandidatura.barbeiro_id == current_user.id,
@@ -1699,6 +1796,65 @@ async def recusar_vaga_enviada(
     await broadcast_event(
         "cadeira_acionada_fechada",
         autor_id=current_user.id,
+        vaga=_serializar_cadeira_acionada(vaga),
+        accepted_by="freelancer_recusou",
+    )
+    return _serializar_cadeira_acionada(vaga)
+
+
+async def _recusar_selecao(db: Session, freelancer: Usuario, vaga: CadeiraAcionada):
+    """RECUSAR VAGA depois de selecionado: registra, libera o credito e avisa o dono."""
+    from app import vagas_selecao as sel
+    from app.cobrancas import candidatura_vaga
+
+    direta = vaga.convidado_id is not None
+    destino = STATUS_RECUSADA if direta else STATUS_ABERTA
+    atualizado = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.id == vaga.id,
+        CadeiraAcionada.status == STATUS_AGUARDANDO_CONFIRMACAO,
+        CadeiraAcionada.barbeiro_id == freelancer.id,
+    ).update(
+        {
+            CadeiraAcionada.status: destino,
+            CadeiraAcionada.barbeiro_id: None,
+            CadeiraAcionada.atualizado_em: datetime.utcnow(),
+        },
+        synchronize_session=False,
+    )
+    if atualizado == 0:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
+
+    candidatura = sel.candidatura_de(db, vaga.id, freelancer.id)
+    sel.marcar(candidatura, sel.RECUSADO_PELO_FREELANCER)
+    sel.registrar_evento(db, vaga, freelancer.id, sel.EVENTO_RECUSADO, STATUS_AGUARDANDO_CONFIRMACAO, destino,
+                         freelancer.id, candidatura)
+    # So o credito de quem recusou volta a ficar livre (nao consumido); os demais candidatos
+    # continuam na disputa com o credito vinculado.
+    candidatura_vaga.liberar_creditos_da_vaga(db, vaga.id, "Você recusou a vaga", somente_freelancer_id=freelancer.id)
+
+    barbearia = db.query(Barbearia).filter(Barbearia.id == vaga.barbearia_id).first()
+    dono = None
+    if barbearia and barbearia.usuario_id:
+        dono = db.query(Usuario).filter(Usuario.id == barbearia.usuario_id).first()
+        db.add(Notificacao(
+            usuario_id=barbearia.usuario_id,
+            titulo="Freelancer recusou a diária",
+            mensagem=(
+                f"{freelancer.nome} recusou a seleção para a diária de {sel.texto_dia(vaga)}. "
+                + ("A cadeira voltou a ficar livre." if direta else "Você pode escolher outro candidato.")
+            ),
+            tipo="vaga_recusada",
+            referencia_id=vaga.id,
+        ))
+    db.commit()
+
+    _push(dono, "Freelancer recusou a diária", f"{freelancer.nome} recusou a seleção.",
+          barbearia.nome if barbearia else None)
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga.id).first()
+    await broadcast_event(
+        "cadeira_acionada_fechada" if direta else "cadeira_acionada_selecao",
+        autor_id=freelancer.id,
         vaga=_serializar_cadeira_acionada(vaga),
         accepted_by="freelancer_recusou",
     )
@@ -1729,6 +1885,10 @@ async def listar_candidatos_cadeira_acionada(
         db.query(CadeiraAcionadaCandidatura, Usuario)
         .join(Usuario, Usuario.id == CadeiraAcionadaCandidatura.barbeiro_id)
         .filter(CadeiraAcionadaCandidatura.vaga_id == vaga_id)
+        # Quem recusou a selecao (ou teve a selecao cancelada) sai da lista de candidatos.
+        .filter(CadeiraAcionadaCandidatura.status.notin_([
+            "RECUSADO_PELO_FREELANCER", "CANCELADO_PELO_PROPRIETARIO", "DESISTENCIA_PELO_FREELANCER",
+        ]))
         .order_by(CadeiraAcionadaCandidatura.criado_em.asc())
         .all()
     )
@@ -1792,12 +1952,19 @@ async def escolher_freelancer_cadeira_acionada(
     if cadeira_da_vaga and cadeira_da_vaga.freelancer_id not in (None, request.barbeiro_id):
         raise HTTPException(status_code=409, detail="Esta cadeira ja esta com outro freelancer")
 
-    ja_escolhido = db.query(CadeiraAcionada).filter(
-        CadeiraAcionada.barbeiro_id == request.barbeiro_id,
-        CadeiraAcionada.status == STATUS_AGUARDANDO_DESBLOQUEIO,
-    ).first()
-    if ja_escolhido:
-        raise HTTPException(status_code=409, detail="Este freelancer ja foi escolhido para outra vaga")
+    vaga_diaria = vaga.tipo_servico == TIPO_VAGA_DIARIA
+    if vaga_diaria:
+        # Diaria: varias selecoes pendentes sao permitidas; so bloqueia quem ja CONFIRMOU outra
+        # diaria no mesmo dia (horario conflitante: uma diaria confirmada por dia).
+        if diaria_confirmada_no_dia(db, request.barbeiro_id, dia_da_diaria(vaga), exceto_vaga_id=vaga.id):
+            raise HTTPException(status_code=409, detail="Este freelancer ja confirmou outra diaria neste dia")
+    else:
+        ja_escolhido = db.query(CadeiraAcionada).filter(
+            CadeiraAcionada.barbeiro_id == request.barbeiro_id,
+            CadeiraAcionada.status == STATUS_AGUARDANDO_DESBLOQUEIO,
+        ).first()
+        if ja_escolhido:
+            raise HTTPException(status_code=409, detail="Este freelancer ja foi escolhido para outra vaga")
 
     # Cadeira bloqueada continua bloqueada: o freelancer so assume no desbloqueio manual.
     aguardando_desbloqueio = cadeira_esta_bloqueada(cadeira_da_vaga)
@@ -1812,6 +1979,9 @@ async def escolher_freelancer_cadeira_acionada(
     ).first()
     if not candidatura_escolhida:
         raise HTTPException(status_code=404, detail="Este freelancer nao se candidatou a esta vaga")
+
+    if vaga_diaria:
+        return await _selecionar_para_confirmacao(db, current_user, barbearia, vaga, candidatura_escolhida)
 
     atualizado = db.query(CadeiraAcionada).filter(
         CadeiraAcionada.id == vaga_id,
@@ -1912,6 +2082,259 @@ async def escolher_freelancer_cadeira_acionada(
             saida_pendente=None,
         )
 
+    return _serializar_cadeira_acionada(vaga)
+
+
+# ============================================================================
+# DIARIA: SELECAO -> CONFIRMACAO DO FREELANCER (app/vagas_selecao.py)
+# ============================================================================
+
+def _push(usuario: Optional[Usuario], title: str, body: str, barbearia_nome: Optional[str]) -> None:
+    """Push no celular (melhor esforco). Chamar depois do commit."""
+    if usuario and usuario.device_token:
+        try:
+            enviar_notificacao_novo_chamado(
+                token_dispositivo=usuario.device_token,
+                nome_cliente=title,
+                nome_servico=body,
+                nome_barbearia=barbearia_nome or "Barbearia",
+                title=title,
+                body=body,
+            )
+        except Exception as exc:  # o sino (Notificacao) ja garante o aviso
+            logger.warning("[vagas] push falhou para %s: %s", usuario.id, exc)
+
+
+async def _selecionar_para_confirmacao(db: Session, dono: Usuario, barbearia: Barbearia, vaga: CadeiraAcionada,
+                                       candidatura: CadeiraAcionadaCandidatura):
+    """
+    Dono selecionou o freelancer numa diaria: a vaga fica aguardando a CONFIRMACAO dele.
+    Ninguem fica presente, a cadeira nao muda de mao e nenhum credito e consumido aqui.
+    """
+    from app import vagas_selecao as sel
+
+    if candidatura.status in sel.STATUS_FORA_DA_DISPUTA:
+        raise HTTPException(status_code=409, detail="Este freelancer nao esta mais disponivel para esta vaga")
+
+    atualizado = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.id == vaga.id,
+        CadeiraAcionada.status == STATUS_ABERTA,
+    ).update(
+        {
+            CadeiraAcionada.status: STATUS_AGUARDANDO_CONFIRMACAO,
+            CadeiraAcionada.barbeiro_id: candidatura.barbeiro_id,
+            CadeiraAcionada.cliente_id: None,
+            CadeiraAcionada.limite_chegada: None,
+            CadeiraAcionada.atualizado_em: datetime.utcnow(),
+        },
+        synchronize_session=False,
+    )
+    if atualizado == 0:
+        raise HTTPException(status_code=409, detail="Esta vaga acabou de deixar de estar disponivel")
+
+    sel.marcar(candidatura, sel.SELECIONADO_AGUARDANDO_CONFIRMACAO)
+    sel.registrar_evento(db, vaga, dono.id, sel.EVENTO_SELECIONADO, STATUS_ABERTA, STATUS_AGUARDANDO_CONFIRMACAO,
+                         candidatura.barbeiro_id, candidatura)
+    db.add(Notificacao(
+        usuario_id=candidatura.barbeiro_id,
+        titulo="Você foi selecionado para uma diária! 🎉",
+        mensagem=(f"{barbearia.nome} selecionou você para a diária de {sel.texto_dia(vaga)}. "
+                  "Abra o app e toque em CONFIRMAR DIÁRIA ou RECUSAR VAGA."),
+        tipo="vaga_selecionado_confirmar",
+        referencia_id=vaga.id,
+    ))
+    db.commit()
+
+    freelancer = db.query(Usuario).filter(Usuario.id == candidatura.barbeiro_id).first()
+    _push(freelancer, "Você foi selecionado para uma diária! 🎉",
+          f"{barbearia.nome} selecionou você. Confirme ou recuse no app.", barbearia.nome)
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga.id).first()
+    await broadcast_event(
+        "cadeira_acionada_selecao",
+        autor_id=dono.id,
+        vaga=_serializar_cadeira_acionada(vaga),
+        freelancer_id=candidatura.barbeiro_id,
+    )
+    return _serializar_cadeira_acionada(vaga)
+
+
+def _vaga_selecionada_do_freelancer(db: Session, freelancer: Usuario, vaga_id: int) -> CadeiraAcionada:
+    if freelancer.tipo != "barbeiro":
+        raise HTTPException(status_code=403, detail="Apenas freelancers respondem a selecao de uma vaga")
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga_id).first()
+    if not vaga or vaga.barbeiro_id != freelancer.id:
+        raise HTTPException(status_code=404, detail="Vaga nao encontrada")
+    return vaga
+
+
+@router.post("/cadeiras-acionadas/{vaga_id}/confirmar-diaria", response_model=CadeiraAcionadaResponse, status_code=200)
+async def confirmar_diaria(
+    vaga_id: int,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user)
+):
+    """
+    Freelancer selecionado CONFIRMA a diaria. Revalida a vaga, impede duas diarias confirmadas no
+    mesmo dia, consome o credito de R$ 3,00 da candidatura (se houver) e avisa o dono.
+    CONFIRMADO nao e PRESENTE: a presenca segue o fluxo de chegada de sempre.
+    """
+    from app import vagas_selecao as sel
+    from app.cobrancas import candidatura_vaga
+    from app.pagamento_diario import MENSAGEM_TAXA_PENDENTE, freelancer_bloqueado
+
+    _expirar_vagas_vencidas(db)
+    vaga = _vaga_selecionada_do_freelancer(db, current_user, vaga_id)
+    if vaga.status == STATUS_AGUARDANDO_DESBLOQUEIO:
+        return _serializar_cadeira_acionada(vaga)  # ja confirmada (clique repetido)
+    if vaga.status != STATUS_AGUARDANDO_CONFIRMACAO:
+        raise HTTPException(status_code=409, detail="Esta vaga nao esta mais disponivel para confirmacao")
+    if freelancer_bloqueado(db, current_user.id):
+        raise HTTPException(status_code=403, detail=MENSAGEM_TAXA_PENDENTE)
+    conflito = diaria_confirmada_no_dia(db, current_user.id, dia_da_diaria(vaga), exceto_vaga_id=vaga.id)
+    if conflito:
+        nome = conflito.barbearia.nome if conflito.barbearia else "outra barbearia"
+        raise HTTPException(
+            status_code=409,
+            detail=f"Você já confirmou uma diária neste dia ({nome}). Recuse esta seleção ou desista da outra diária.",
+        )
+
+    travar_barbearia(db, vaga.barbearia_id)
+    atualizado = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.id == vaga.id,
+        CadeiraAcionada.status == STATUS_AGUARDANDO_CONFIRMACAO,
+        CadeiraAcionada.barbeiro_id == current_user.id,
+    ).update(
+        {CadeiraAcionada.status: STATUS_AGUARDANDO_DESBLOQUEIO, CadeiraAcionada.atualizado_em: datetime.utcnow()},
+        synchronize_session=False,
+    )
+    if atualizado == 0:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
+
+    candidatura = sel.candidatura_de(db, vaga.id, current_user.id)
+    sel.marcar(candidatura, sel.CONFIRMADO)
+    sel.registrar_evento(db, vaga, current_user.id, sel.EVENTO_CONFIRMADO, STATUS_AGUARDANDO_CONFIRMACAO,
+                         STATUS_AGUARDANDO_DESBLOQUEIO, current_user.id, candidatura)
+    # Credito: consumido agora (uma vez); os demais candidatos ficam com o credito livre.
+    candidatura_vaga.consumir_na_escolha(db, current_user.id, vaga.id)
+    candidatura_vaga.liberar_creditos_da_vaga(
+        db, vaga.id, "Proprietário escolheu outro freelancer", exceto_freelancer_id=current_user.id
+    )
+
+    barbearia = db.query(Barbearia).filter(Barbearia.id == vaga.barbearia_id).first()
+    outros = db.query(Usuario).join(
+        CadeiraAcionadaCandidatura, CadeiraAcionadaCandidatura.barbeiro_id == Usuario.id
+    ).filter(
+        CadeiraAcionadaCandidatura.vaga_id == vaga.id,
+        CadeiraAcionadaCandidatura.barbeiro_id != current_user.id,
+        CadeiraAcionadaCandidatura.status.notin_(sel.STATUS_FORA_DA_DISPUTA),
+    ).all()
+    for outro in outros:
+        db.add(Notificacao(
+            usuario_id=outro.id,
+            titulo="Vaga de cadeira preenchida",
+            mensagem=f"{barbearia.nome if barbearia else 'A barbearia'} escolheu outro freelancer para a vaga anunciada.",
+            tipo="vaga_nao_escolhido",
+            referencia_id=vaga.id,
+        ))
+    dono = None
+    if barbearia and barbearia.usuario_id:
+        dono = db.query(Usuario).filter(Usuario.id == barbearia.usuario_id).first()
+        db.add(Notificacao(
+            usuario_id=barbearia.usuario_id,
+            titulo="Diária confirmada pelo freelancer ✅",
+            mensagem=(f"{current_user.nome} confirmou a diária de {sel.texto_dia(vaga)}. "
+                      "Combine a chegada pelo chat da vaga."),
+            tipo="vaga_confirmada",
+            referencia_id=vaga.id,
+        ))
+    db.commit()
+
+    _push(dono, "Diária confirmada pelo freelancer ✅", f"{current_user.nome} confirmou a diária.",
+          barbearia.nome if barbearia else None)
+    for outro in outros:
+        _push(outro, "Vaga de cadeira preenchida", "Outro freelancer foi escolhido para a vaga.",
+              barbearia.nome if barbearia else None)
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga.id).first()
+    await broadcast_event(
+        "cadeira_acionada_fechada",
+        autor_id=current_user.id,
+        vaga=_serializar_cadeira_acionada(vaga),
+        accepted_by="freelancer_confirmou",
+    )
+    return _serializar_cadeira_acionada(vaga)
+
+
+class DesistirDiariaRequest(BaseModel):
+    motivo: Optional[str] = None
+
+
+@router.post("/cadeiras-acionadas/{vaga_id}/desistir-diaria", response_model=CadeiraAcionadaResponse, status_code=200)
+async def desistir_diaria(
+    vaga_id: int,
+    request: Optional[DesistirDiariaRequest] = None,
+    db: Session = Depends(get_db),
+    current_user: Usuario = Depends(get_current_user)
+):
+    """
+    Freelancer DESISTE de uma diaria ja confirmada (antes de chegar). A vaga encerra, o dono e
+    avisado e o credito de R$ 3,00 NAO e devolvido automaticamente (regra financeira de
+    desistencia pendente de aprovacao; nenhuma penalidade e aplicada).
+    """
+    from app import vagas_selecao as sel
+
+    vaga = _vaga_selecionada_do_freelancer(db, current_user, vaga_id)
+    if vaga.status == STATUS_DESISTENCIA:
+        return _serializar_cadeira_acionada(vaga)  # clique repetido
+    if vaga.status == STATUS_OCUPADA:
+        raise HTTPException(
+            status_code=409,
+            detail="Você já está na barbearia. Para sair, use a mudança de status (Online/Offline).",
+        )
+    if vaga.status != STATUS_AGUARDANDO_DESBLOQUEIO:
+        raise HTTPException(status_code=409, detail="Só é possível desistir de uma diária confirmada")
+
+    motivo = ((request.motivo if request else None) or "").strip()[:sel.TAMANHO_MAXIMO_DETALHE] or None
+    atualizado = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.id == vaga.id,
+        CadeiraAcionada.status == STATUS_AGUARDANDO_DESBLOQUEIO,
+        CadeiraAcionada.barbeiro_id == current_user.id,
+    ).update(
+        {CadeiraAcionada.status: STATUS_DESISTENCIA, CadeiraAcionada.atualizado_em: datetime.utcnow()},
+        synchronize_session=False,
+    )
+    if atualizado == 0:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
+
+    candidatura = sel.candidatura_de(db, vaga.id, current_user.id)
+    sel.marcar(candidatura, sel.DESISTENCIA_PELO_FREELANCER)
+    sel.registrar_evento(db, vaga, current_user.id, sel.EVENTO_DESISTENCIA, STATUS_AGUARDANDO_DESBLOQUEIO,
+                         STATUS_DESISTENCIA, current_user.id, candidatura, motivo_detalhe=motivo)
+    barbearia = db.query(Barbearia).filter(Barbearia.id == vaga.barbearia_id).first()
+    dono = None
+    if barbearia and barbearia.usuario_id:
+        dono = db.query(Usuario).filter(Usuario.id == barbearia.usuario_id).first()
+        db.add(Notificacao(
+            usuario_id=barbearia.usuario_id,
+            titulo="Freelancer desistiu da diária",
+            mensagem=(f"{current_user.nome} desistiu da diária de {sel.texto_dia(vaga)}."
+                      + (f" Motivo: {motivo}" if motivo else "")
+                      + " Você pode anunciar a vaga de novo."),
+            tipo="vaga_desistencia",
+            referencia_id=vaga.id,
+        ))
+    db.commit()
+
+    _push(dono, "Freelancer desistiu da diária", f"{current_user.nome} desistiu da diária.",
+          barbearia.nome if barbearia else None)
+    vaga = db.query(CadeiraAcionada).filter(CadeiraAcionada.id == vaga.id).first()
+    await broadcast_event(
+        "cadeira_acionada_fechada",
+        autor_id=current_user.id,
+        vaga=_serializar_cadeira_acionada(vaga),
+        accepted_by="freelancer_desistiu",
+    )
     return _serializar_cadeira_acionada(vaga)
 
 

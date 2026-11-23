@@ -35,5 +35,7 @@ export const criarPixCandidaturaVaga = (API_URL, token, vagaId) =>
     method: 'POST',
     body: JSON.stringify({ vaga_id: vagaId }),
   });
+// Saldo e histórico dos créditos de candidatura (só leitura).
+export const obterCreditosCandidatura = (API_URL, token) => chamar(API_URL, token, '/creditos-candidatura');
 export const consultarCobranca =(API_URL, token, identificador) =>
   chamar(API_URL, token, `/${encodeURIComponent(identificador)}`);

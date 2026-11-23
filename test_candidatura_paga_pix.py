@@ -224,7 +224,7 @@ def test_vaga_fechou_antes_da_confirmacao_vira_credito_sem_cobrar_de_novo(ambien
     assert http.post(f"{BASE}/{v2}/candidatar-se", headers=fh).status_code == 200
     assert [c["freelancer_id"] for c in _candidatos(http, loja, v2)] == [fid]
     assert mp.criados == 1
-    assert _contar(models.CandidaturaPaga, status=candidatura_vaga.CONCLUIDA) == 1
+    assert _contar(models.CandidaturaPaga, status=candidatura_vaga.VINCULADO) == 1
     assert _contar(models.CandidaturaPaga, status=candidatura_vaga.CREDITO) == 0
 
 

@@ -273,7 +273,11 @@ def alterar_status_freelancer(
         freelancer.barbearia_atual_id = request.barbearia_id
         freelancer.horario_chegada = datetime.utcnow()
         freelancer.saida_pendente = None  # entrou/reentrou como presente: cancela saída pendente
-        
+
+        # Diária confirmada nesta barbearia com cadeira livre: a chegada assume a cadeira.
+        from app.vagas import concluir_chegada_por_presenca
+        concluir_chegada_por_presenca(db, freelancer, request.barbearia_id)
+
     else:
         raise HTTPException(status_code=400, detail="Status inválido. Use: offline, online ou presente")
     

@@ -38,7 +38,14 @@ TIPO_VAGA_DIARIA = "vaga_diaria"
 # chamados seguem com os próprios raios.
 
 STATUS_ABERTA = "disponivel"
+# Dono selecionou o freelancer; a diária só vale depois que ELE confirmar (2026-11-17).
+STATUS_AGUARDANDO_CONFIRMACAO = "aguardando_confirmacao"
+# Diária CONFIRMADA pelo freelancer, aguardando a chegada (cadeira bloqueada: o dono
+# desbloqueia; cadeira livre: o freelancer marca PRESENTE na barbearia). Nome antigo mantido.
 STATUS_AGUARDANDO_DESBLOQUEIO = "aguardando_desbloqueio"
+STATUS_CONFIRMADA = STATUS_AGUARDANDO_DESBLOQUEIO
+# Freelancer desistiu depois de confirmar: a vaga encerra.
+STATUS_DESISTENCIA = "desistencia_freelancer"
 STATUS_OCUPADA = "ocupada_por_barbeiro"
 STATUS_RESERVADA_CLIENTE = "reservada_por_cliente"
 STATUS_CANCELADA = "cancelada"
@@ -57,6 +64,66 @@ def fim_do_dia_utc() -> datetime:
     """Meia-noite seguinte em Brasília, no formato do banco (UTC sem fuso)."""
     amanha = agora_sp().date() + timedelta(days=1)
     return _utc_naive(datetime.combine(amanha, time.min, tzinfo=TZ_SP))
+
+
+def dia_da_diaria(vaga: Optional[CadeiraAcionada]):
+    """
+    Dia (calendário de São Paulo) em que a diária acontece. A diária não tem horário: vale o
+    dia em que foi publicada e expira na meia-noite seguinte (fim_do_dia_utc).
+    """
+    from app.vencimento_cadeiras import para_sp
+
+    if vaga is None:
+        return None
+    if vaga.expira_em is not None:
+        return para_sp(vaga.expira_em - timedelta(seconds=1)).date()
+    if vaga.criado_em is not None:
+        return para_sp(vaga.criado_em).date()
+    return None
+
+
+def diaria_confirmada_no_dia(db: Session, freelancer_id: int, dia, exceto_vaga_id: Optional[int] = None) -> Optional[CadeiraAcionada]:
+    """
+    Outra diária CONFIRMADA (aguardando chegada ou já na cadeira) do freelancer no mesmo dia de SP.
+    Regra: uma diária confirmada por dia — duas diárias no mesmo dia são horários conflitantes.
+    """
+    if dia is None:
+        return None
+    q = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.barbeiro_id == freelancer_id,
+        CadeiraAcionada.tipo_servico == TIPO_VAGA_DIARIA,
+        CadeiraAcionada.status.in_([STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA]),
+    )
+    if exceto_vaga_id is not None:
+        q = q.filter(CadeiraAcionada.id != exceto_vaga_id)
+    for outra in q.all():
+        if dia_da_diaria(outra) == dia:
+            return outra
+    return None
+
+
+def concluir_chegada_por_presenca(db: Session, freelancer: Usuario, barbearia_id: int) -> Optional[CadeiraAcionada]:
+    """
+    Freelancer marcou PRESENTE na barbearia (fluxo de chegada de sempre). Se tem diária CONFIRMADA
+    ali com a cadeira livre, assume a cadeira agora. Cadeira bloqueada segue esperando o
+    desbloqueio do dono (concluir_selecao_no_desbloqueio). Não faz commit.
+    """
+    vagas = db.query(CadeiraAcionada).filter(
+        CadeiraAcionada.barbeiro_id == freelancer.id,
+        CadeiraAcionada.barbearia_id == barbearia_id,
+        CadeiraAcionada.tipo_servico == TIPO_VAGA_DIARIA,
+        CadeiraAcionada.status == STATUS_AGUARDANDO_DESBLOQUEIO,
+    ).order_by(CadeiraAcionada.id).all()
+    for vaga in vagas:
+        if cadeira_esta_bloqueada(vaga.cadeira):
+            continue
+        if vaga.cadeira and vaga.cadeira.freelancer_id not in (None, freelancer.id):
+            continue
+        vaga.status = STATUS_OCUPADA
+        vaga.atualizado_em = datetime.utcnow()
+        aplicar_freelancer_na_cadeira(db, vaga, freelancer.id)
+        return vaga
+    return None
 
 
 def cadeira_esta_bloqueada(cadeira: Optional[Cadeira]) -> bool:
@@ -107,6 +174,7 @@ def vagas_ativas(db: Session, barbearia_id: int) -> List[CadeiraAcionada]:
             CadeiraAcionada.barbearia_id == barbearia_id,
             CadeiraAcionada.status.in_([
                 STATUS_ABERTA,
+                STATUS_AGUARDANDO_CONFIRMACAO,
                 STATUS_AGUARDANDO_DESBLOQUEIO,
                 STATUS_OCUPADA,
                 STATUS_RESERVADA_CLIENTE,
@@ -119,7 +187,7 @@ def vagas_ativas(db: Session, barbearia_id: int) -> List[CadeiraAcionada]:
     ativas = []
     freelancers_contados = set()
     for vaga in vagas:
-        if vaga.status in (STATUS_ABERTA, STATUS_AGUARDANDO_DESBLOQUEIO):
+        if vaga.status in (STATUS_ABERTA, STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO):
             ativas.append(vaga)
         elif vaga.status == STATUS_RESERVADA_CLIENTE:
             if vaga.limite_chegada and vaga.limite_chegada > agora:

@@ -11,6 +11,12 @@ Fluxo:
 4. Pago, mas a candidatura não pôde ser concluída (vaga fechou, falha ao gravar): o valor vira
    CRÉDITO (CandidaturaPaga.status=CREDITO) e a próxima candidatura usa o crédito sem novo Pix.
 
+Créditos (2026-11-17): o Pix confirmado gera um crédito de R$ 3,00 que fica VINCULADO à
+candidatura e continua no saldo. Só é CONSUMIDO quando o dono escolhe o freelancer
+(consumir_na_escolha). Dono escolheu outro / vaga encerrou: volta a ficar livre (CREDITO).
+Dono cancelou depois de escolher: devolvido ao saldo (devolver_no_cancelamento). Tudo fica no
+histórico MovimentacaoCreditoCandidatura, com chave única por evento (idempotência).
+
 Liga/desliga: TAXA_CANDIDATURA_VAGA_ATIVA=1 no ambiente (e o Pix do Mercado Pago configurado).
 Desligada, a candidatura funciona exatamente como antes.
 
@@ -33,8 +39,20 @@ logger = logging.getLogger(__name__)
 VALOR_CANDIDATURA = 3.00
 DIAS_GRATUITOS = 30  # gratuidade individual, contada de Usuario.criado_em
 
-CONCLUIDA = "CONCLUIDA"
-CREDITO = "CREDITO"
+CREDITO = "CREDITO"        # livre: usado na próxima candidatura sem novo Pix
+VINCULADO = "VINCULADO"    # preso à candidatura em andamento; ainda no saldo
+CONSUMIDO = "CONSUMIDO"    # dono escolheu o freelancer; saiu do saldo
+CONCLUIDA = "CONCLUIDA"    # legado (consumia na candidatura): tratado como VINCULADO
+STATUS_NO_SALDO = (CREDITO, VINCULADO, CONCLUIDA)
+STATUS_NA_VAGA = (VINCULADO, CONCLUIDA, CONSUMIDO)
+
+# Tipos de movimentação (MovimentacaoCreditoCandidatura.tipo)
+MOV_PIX_CONFIRMADO = "PIX_CONFIRMADO"
+MOV_GERADO = "CREDITO_GERADO"
+MOV_VINCULADO = "CREDITO_VINCULADO"
+MOV_LIBERADO = "CREDITO_LIBERADO"
+MOV_CONSUMIDO = "CREDITO_CONSUMIDO"
+MOV_DEVOLVIDO = "CREDITO_DEVOLVIDO"
 
 MENSAGEM_PAGAMENTO_NECESSARIO = (
     "Para se candidatar a esta vaga de diária, pague a taxa de candidatura de R$ 3,00 via Pix. "
@@ -85,13 +103,21 @@ def em_gratuidade(usuario: models.Usuario, agora: Optional[datetime] = None) -> 
     return agora < fim
 
 
-def ja_pagou_vaga(db: Session, freelancer_id: int, vaga_id: int) -> bool:
-    """Já houve taxa paga e usada nesta vaga? Então não cobra de novo (mesma vaga, mesma candidatura)."""
-    return db.query(models.CandidaturaPaga.id).filter(
+def credito_da_vaga(db: Session, freelancer_id: int, vaga_id: int, travar: bool = False) -> Optional[models.CandidaturaPaga]:
+    """Crédito já preso (ou consumido) nesta vaga: a taxa desta vaga já foi paga."""
+    q = db.query(models.CandidaturaPaga).filter(
         models.CandidaturaPaga.freelancer_id == freelancer_id,
         models.CandidaturaPaga.vaga_utilizada_id == vaga_id,
-        models.CandidaturaPaga.status == CONCLUIDA,
-    ).first() is not None
+        models.CandidaturaPaga.status.in_(STATUS_NA_VAGA),
+    ).order_by(models.CandidaturaPaga.id)
+    if travar:
+        q = q.with_for_update()
+    return q.first()
+
+
+def ja_pagou_vaga(db: Session, freelancer_id: int, vaga_id: int) -> bool:
+    """Já há crédito desta vaga? Então não cobra de novo (mesma vaga, mesmo freelancer)."""
+    return credito_da_vaga(db, freelancer_id, vaga_id) is not None
 
 
 def exige_pagamento(db: Session, usuario: models.Usuario, vaga: models.CadeiraAcionada) -> bool:
@@ -110,6 +136,7 @@ def exige_pagamento(db: Session, usuario: models.Usuario, vaga: models.CadeiraAc
 
 
 def credito_disponivel(db: Session, freelancer_id: int, travar: bool = False) -> Optional[models.CandidaturaPaga]:
+    """Crédito livre (não preso a candidatura) para usar numa nova candidatura."""
     q = db.query(models.CandidaturaPaga).filter(
         models.CandidaturaPaga.freelancer_id == freelancer_id,
         models.CandidaturaPaga.status == CREDITO,
@@ -119,14 +146,268 @@ def credito_disponivel(db: Session, freelancer_id: int, travar: bool = False) ->
     return q.first()
 
 
-def consumir_credito(credito: models.CandidaturaPaga, vaga_id: int, candidatura_id: int) -> None:
-    """Usa o crédito de um Pix já pago nesta candidatura. Não faz commit."""
-    credito.status = CONCLUIDA
+# ============================================================
+# SALDO E MOVIMENTAÇÕES (backend é a única fonte do saldo)
+# ============================================================
+
+def _moeda(valor: float) -> str:
+    return f"R$ {valor:.2f}".replace(".", ",")
+
+
+def saldo(db: Session, freelancer_id: int) -> float:
+    """Créditos do freelancer ainda não consumidos (livres + presos a candidaturas em andamento)."""
+    total = sum(
+        float(v or 0.0)
+        for (v,) in db.query(models.CandidaturaPaga.valor).filter(
+            models.CandidaturaPaga.freelancer_id == freelancer_id,
+            models.CandidaturaPaga.status.in_(STATUS_NO_SALDO),
+        ).all()
+    )
+    return round(total, 2)
+
+
+def _movimentar(
+    db: Session,
+    credito: models.CandidaturaPaga,
+    tipo: str,
+    chave: str,
+    descricao: str,
+    valor: float = 0.0,
+    vaga_id: Optional[int] = None,
+    candidatura_id: Optional[int] = None,
+) -> Optional[models.MovimentacaoCreditoCandidatura]:
+    """
+    Grava a movimentação uma única vez por `chave` (idempotência; a coluna também é única).
+    saldo_depois = saldo da movimentação anterior do freelancer + valor (extrato encadeado);
+    os testes conferem que o fim da cadeia é igual a saldo(), calculado dos créditos. Não faz commit.
+    """
+    db.flush()
+    if db.query(models.MovimentacaoCreditoCandidatura.id).filter(
+        models.MovimentacaoCreditoCandidatura.chave == chave
+    ).first():
+        return None
+    anterior = db.query(models.MovimentacaoCreditoCandidatura.saldo_depois).filter(
+        models.MovimentacaoCreditoCandidatura.freelancer_id == credito.freelancer_id,
+    ).order_by(models.MovimentacaoCreditoCandidatura.id.desc()).first()
+    mov = models.MovimentacaoCreditoCandidatura(
+        freelancer_id=credito.freelancer_id,
+        credito_id=credito.id,
+        cobranca_id=credito.cobranca_id,
+        vaga_id=vaga_id,
+        candidatura_id=candidatura_id,
+        tipo=tipo,
+        valor=round(valor, 2),
+        saldo_depois=round(float(anterior[0] if anterior else 0.0) + valor, 2),
+        descricao=descricao,
+        chave=chave,
+        criado_em=datetime.utcnow(),
+    )
+    db.add(mov)
+    db.flush()
+    return mov
+
+
+def _seq(db: Session, credito: models.CandidaturaPaga, tipo: str) -> int:
+    """Ordem do evento informativo no crédito (o mesmo crédito pode ser vinculado mais de uma vez)."""
+    return db.query(models.MovimentacaoCreditoCandidatura.id).filter(
+        models.MovimentacaoCreditoCandidatura.credito_id == credito.id,
+        models.MovimentacaoCreditoCandidatura.tipo == tipo,
+    ).count() + 1
+
+
+def _registrar_geracao(db: Session, credito: models.CandidaturaPaga, cobranca: Optional[models.Cobranca] = None) -> None:
+    """Pix confirmado + crédito gerado (+R$ 3,00). Idempotente pela cobrança."""
+    ident = getattr(cobranca, "identificador", None) or f"cobrança {credito.cobranca_id}"
+    _movimentar(db, credito, MOV_PIX_CONFIRMADO, f"pix:{credito.cobranca_id}",
+                f"Pagamento Pix confirmado pelo Mercado Pago ({ident})", vaga_id=credito.vaga_id)
+    _movimentar(db, credito, MOV_GERADO, f"gerado:{credito.cobranca_id}",
+                f"Crédito de candidatura gerado: +{_moeda(float(credito.valor))}",
+                valor=float(credito.valor), vaga_id=credito.vaga_id)
+
+
+def vincular(db: Session, credito: models.CandidaturaPaga, vaga_id: int, candidatura_id: int) -> None:
+    """Prende o crédito à candidatura (continua no saldo até o dono escolher). Não faz commit."""
+    credito.status = VINCULADO
     credito.vaga_utilizada_id = vaga_id
     credito.candidatura_id = candidatura_id
     credito.concluida_em = datetime.utcnow()
-    logger.info("[candidatura_vaga] crédito %s (cobranca %s) usado na vaga %s pelo freelancer %s",
-                credito.id, credito.cobranca_id, vaga_id, credito.freelancer_id)
+    db.flush()
+    _movimentar(db, credito, MOV_VINCULADO, f"vinculo:{credito.id}:{vaga_id}:{_seq(db, credito, MOV_VINCULADO)}",
+                f"Crédito vinculado à candidatura da vaga #{vaga_id}", vaga_id=vaga_id, candidatura_id=candidatura_id)
+    logger.info("[candidatura_vaga] crédito %s vinculado à vaga %s (candidatura %s, freelancer %s)",
+                credito.id, vaga_id, candidatura_id, credito.freelancer_id)
+
+
+def desvincular(db: Session, credito: models.CandidaturaPaga, motivo: str) -> None:
+    """Candidatura não escolhida/encerrada: o crédito volta a ficar livre. Não faz commit."""
+    vaga_id, candidatura_id = credito.vaga_utilizada_id, credito.candidatura_id
+    credito.status = CREDITO
+    credito.vaga_utilizada_id = None
+    credito.candidatura_id = None
+    db.flush()
+    _movimentar(db, credito, MOV_LIBERADO, f"liberado:{credito.id}:{vaga_id}:{_seq(db, credito, MOV_LIBERADO)}",
+                f"{motivo}: crédito liberado para outra candidatura", vaga_id=vaga_id, candidatura_id=candidatura_id)
+
+
+def consumir_na_escolha(db: Session, freelancer_id: int, vaga_id: int) -> Optional[models.CandidaturaPaga]:
+    """
+    Dono escolheu o freelancer: consome o crédito preso a esta vaga (-R$ 3,00), uma única vez.
+    Candidatura grátis (30 dias / taxa desligada) não tem crédito: nada a consumir. Não faz commit.
+    """
+    credito = credito_da_vaga(db, freelancer_id, vaga_id, travar=True)
+    if credito is None or credito.status == CONSUMIDO:
+        return credito
+    if credito.status == CONCLUIDA:
+        _registrar_geracao(db, credito)
+    candidatura_id = credito.candidatura_id
+    credito.status = CONSUMIDO
+    credito.consumido_em = datetime.utcnow()
+    db.flush()
+    _movimentar(db, credito, MOV_CONSUMIDO, f"consumo:{credito.id}:{vaga_id}",
+                f"Proprietário escolheu você na vaga #{vaga_id}: crédito consumido (-{_moeda(float(credito.valor))})",
+                valor=-float(credito.valor), vaga_id=vaga_id, candidatura_id=candidatura_id)
+    logger.info("[candidatura_vaga] crédito %s consumido na vaga %s (freelancer %s)", credito.id, vaga_id, freelancer_id)
+    return credito
+
+
+def devolver_no_cancelamento(db: Session, freelancer_id: int, vaga_id: int) -> Optional[models.CandidaturaPaga]:
+    """
+    Dono cancelou depois de escolher: devolve ao saldo o crédito consumido nesta vaga (+R$ 3,00),
+    uma única vez (o crédito sai da vaga e a chave da movimentação é única). Não faz commit.
+    """
+    credito = db.query(models.CandidaturaPaga).filter(
+        models.CandidaturaPaga.freelancer_id == freelancer_id,
+        models.CandidaturaPaga.vaga_utilizada_id == vaga_id,
+        models.CandidaturaPaga.status == CONSUMIDO,
+    ).with_for_update().first()
+    if credito is None:
+        # Crédito só vinculado (escolha anterior a esta regra): volta a ficar livre.
+        vinculado = credito_da_vaga(db, freelancer_id, vaga_id, travar=True)
+        if vinculado is not None:
+            if vinculado.status == CONCLUIDA:
+                _registrar_geracao(db, vinculado)
+            desvincular(db, vinculado, f"Proprietário cancelou a vaga #{vaga_id}")
+        return None
+    candidatura_id = credito.candidatura_id
+    credito.status = CREDITO
+    credito.vaga_utilizada_id = None
+    credito.candidatura_id = None
+    credito.consumido_em = None
+    db.flush()
+    mov = _movimentar(db, credito, MOV_DEVOLVIDO, f"devolucao:{credito.id}:{vaga_id}",
+                      f"Proprietário cancelou a vaga #{vaga_id} depois de escolher você: "
+                      f"crédito devolvido (+{_moeda(float(credito.valor))})",
+                      valor=float(credito.valor), vaga_id=vaga_id, candidatura_id=candidatura_id)
+    if mov is not None:
+        db.add(models.Notificacao(
+            usuario_id=freelancer_id,
+            titulo="Crédito de candidatura devolvido",
+            mensagem=(f"O proprietário cancelou a vaga depois de escolher você. Os {_moeda(float(credito.valor))} "
+                      "voltaram para o seu saldo e serão usados na sua próxima candidatura."),
+            tipo="vaga_credito_devolvido",
+            referencia_id=vaga_id,
+        ))
+    logger.info("[candidatura_vaga] crédito %s devolvido (vaga %s cancelada, freelancer %s)",
+                credito.id, vaga_id, freelancer_id)
+    return credito
+
+
+def liberar_creditos_da_vaga(
+    db: Session,
+    vaga_id: int,
+    motivo: str,
+    exceto_freelancer_id: Optional[int] = None,
+    somente_freelancer_id: Optional[int] = None,
+) -> int:
+    """Vaga encerrada sem escolher estes candidatos: os créditos presos a ela voltam a ficar livres."""
+    q = db.query(models.CandidaturaPaga).filter(
+        models.CandidaturaPaga.vaga_utilizada_id == vaga_id,
+        models.CandidaturaPaga.status.in_((VINCULADO, CONCLUIDA)),
+    )
+    if exceto_freelancer_id is not None:
+        q = q.filter(models.CandidaturaPaga.freelancer_id != exceto_freelancer_id)
+    if somente_freelancer_id is not None:
+        q = q.filter(models.CandidaturaPaga.freelancer_id == somente_freelancer_id)
+    creditos = q.order_by(models.CandidaturaPaga.id).with_for_update().all()
+    for credito in creditos:
+        if credito.status == CONCLUIDA:
+            _registrar_geracao(db, credito)
+        desvincular(db, credito, motivo)
+    return len(creditos)
+
+
+def reconciliar(db: Session, freelancer_id: int) -> None:
+    """
+    Põe em dia os créditos do freelancer contra o estado real das vagas (rede de segurança para
+    vaga expirada, candidatura removida e registros do formato antigo). Idempotente; não faz commit.
+    Nunca devolve crédito consumido: devolução só no cancelamento pelo dono.
+    """
+    from app.routes_on_demand import candidatura_existente
+    from app.vagas import STATUS_ABERTA, STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA
+    from app.vagas_selecao import STATUS_FORA_DA_DISPUTA
+
+    creditos = db.query(models.CandidaturaPaga).filter(
+        models.CandidaturaPaga.freelancer_id == freelancer_id,
+    ).order_by(models.CandidaturaPaga.id).with_for_update().all()
+    for credito in creditos:
+        _registrar_geracao(db, credito)  # registros antigos não tinham histórico
+        if credito.status not in (VINCULADO, CONCLUIDA) or not credito.vaga_utilizada_id:
+            continue
+        vaga = db.query(models.CadeiraAcionada).filter(models.CadeiraAcionada.id == credito.vaga_utilizada_id).first()
+        if (vaga is not None and vaga.barbeiro_id == freelancer_id
+                and vaga.status in (STATUS_OCUPADA, STATUS_AGUARDANDO_DESBLOQUEIO)):
+            consumir_na_escolha(db, freelancer_id, vaga.id)  # escolhido: consome
+            continue
+        candidatura = candidatura_existente(db, vaga.id, freelancer_id) if vaga is not None else None
+        if candidatura is not None and candidatura.status in STATUS_FORA_DA_DISPUTA:
+            candidatura = None
+        # Aberta ou aguardando a confirmação de um selecionado: a candidatura segue na disputa.
+        if vaga is not None and vaga.status in (STATUS_ABERTA, STATUS_AGUARDANDO_CONFIRMACAO) and candidatura is not None:
+            if credito.status == CONCLUIDA:
+                vincular(db, credito, vaga.id, candidatura.id)
+            elif credito.candidatura_id != candidatura.id:
+                credito.candidatura_id = candidatura.id
+            continue
+        if vaga is not None and vaga.status == STATUS_ABERTA:
+            motivo = "Candidatura removida"
+        else:
+            motivo = f"Vaga #{credito.vaga_utilizada_id} encerrada sem escolher você"
+        desvincular(db, credito, motivo)
+
+
+def extrato(db: Session, freelancer_id: int, limite: int = 50) -> dict:
+    """Saldo e histórico do freelancer (o app só lê; nenhuma rota altera saldo a pedido do app)."""
+    reconciliar(db, freelancer_id)
+    db.commit()
+    creditos = db.query(models.CandidaturaPaga).filter(
+        models.CandidaturaPaga.freelancer_id == freelancer_id,
+    ).order_by(models.CandidaturaPaga.id).all()
+    livres = [c for c in creditos if c.status == CREDITO]
+    vinculados = [c for c in creditos if c.status in (VINCULADO, CONCLUIDA)]
+    movimentos = db.query(models.MovimentacaoCreditoCandidatura).filter(
+        models.MovimentacaoCreditoCandidatura.freelancer_id == freelancer_id,
+    ).order_by(models.MovimentacaoCreditoCandidatura.id.desc()).limit(limite).all()
+
+    def iso(dt):
+        return dt.isoformat() + "Z" if dt else None
+
+    return {
+        "saldo": saldo(db, freelancer_id),
+        "livre": round(sum(float(c.valor) for c in livres), 2),
+        "vinculado": round(sum(float(c.valor) for c in vinculados), 2),
+        "creditos_livres": len(livres),
+        "creditos_vinculados": [
+            {"credito_id": c.id, "vaga_id": c.vaga_utilizada_id, "candidatura_id": c.candidatura_id,
+             "valor": float(c.valor), "vinculado_em": iso(c.concluida_em)}
+            for c in vinculados
+        ],
+        "movimentos": [
+            {"id": m.id, "tipo": m.tipo, "valor": float(m.valor), "saldo_depois": float(m.saldo_depois),
+             "descricao": m.descricao, "vaga_id": m.vaga_id, "candidatura_id": m.candidatura_id,
+             "criado_em": iso(m.criado_em)}
+            for m in movimentos
+        ],
+    }
 
 
 # ============================================================
@@ -148,6 +429,7 @@ def preparar(db: Session, usuario: models.Usuario, dados: dict):
         raise HTTPException(status_code=409, detail="Você já se candidatou a esta vaga.")
     if not exige_pagamento(db, usuario, vaga):
         raise HTTPException(status_code=400, detail="Esta candidatura não tem taxa. Toque em Candidatar-se.")
+    reconciliar(db, usuario.id)  # crédito de vaga encerrada volta a ficar livre antes de cobrar
     if credito_disponivel(db, usuario.id):
         raise HTTPException(
             status_code=409,
@@ -194,6 +476,8 @@ def aplicar(db: Session, cobranca: models.Cobranca, ref: dict) -> Optional[str]:
     )
     db.add(registro)
     db.flush()
+    # Pix confirmado = crédito de R$ 3,00 no saldo (ainda não consumido; só sai na escolha do dono).
+    _registrar_geracao(db, registro, cobranca)
 
     freelancer = db.query(models.Usuario).filter(models.Usuario.id == cobranca.usuario_id).first()
     vaga = db.query(models.CadeiraAcionada).filter(models.CadeiraAcionada.id == vaga_id).first()
@@ -209,14 +493,15 @@ def aplicar(db: Session, cobranca: models.Cobranca, ref: dict) -> Optional[str]:
         try:
             with db.begin_nested():
                 candidatura = registrar_candidatura(db, freelancer, vaga, barbearia)
-            registro.status = CONCLUIDA
-            registro.vaga_utilizada_id = vaga.id
-            registro.candidatura_id = candidatura.id
-            registro.concluida_em = datetime.utcnow()
+            vincular(db, registro, vaga.id, candidatura.id)
             db.add(models.Notificacao(
                 usuario_id=freelancer.id,
                 titulo="Pagamento confirmado: candidatura enviada ✅",
-                mensagem=f"Sua candidatura à vaga de diária da {barbearia.nome or 'barbearia'} foi enviada ao proprietário.",
+                mensagem=(
+                    f"Sua candidatura à vaga de diária da {barbearia.nome or 'barbearia'} foi enviada ao proprietário. "
+                    f"Os {_moeda(float(registro.valor))} ficam como crédito vinculado a ela e só são usados "
+                    "se o proprietário escolher você."
+                ),
                 tipo="vaga_candidatura_paga",
                 referencia_id=vaga.id,
             ))

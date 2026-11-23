@@ -86,8 +86,34 @@ export const buscarCandidatosVaga =(apiBase, token, vagaId) =>
 export const escolherCandidatoVaga = (apiBase, token, vagaId, freelancerId) =>
   requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/escolher-freelancer`, enviarJson({ barbeiro_id: freelancerId }));
 
-export const cancelarVaga = (apiBase, token, vagaId) =>
-  requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/cancelar`, { method: 'POST' });
+// Sem `dados`: cancela vaga aberta. Com freelancer selecionado ("Cancelar seleção"):
+// { motivo, motivo_detalhe, confirmar_chegada } — o backend exige o motivo.
+export const cancelarVaga = (apiBase, token, vagaId, dados = null) =>
+  requisitar(
+    apiBase,
+    token,
+    `/on-demand/cadeiras-acionadas/${vagaId}/cancelar`,
+    dados ? { method: 'POST', ...enviarJson(dados) } : { method: 'POST' },
+  );
+
+// Motivos do "Cancelar seleção" (mesmas chaves de app/vagas_selecao.py).
+export const MOTIVOS_CANCELAR_SELECAO = [
+  { valor: 'movimento_baixo', texto: 'Movimento abaixo do esperado' },
+  { valor: 'imprevisto', texto: 'Imprevisto na barbearia' },
+  { valor: 'funcionario_proprio', texto: 'Funcionário próprio ficará com a vaga' },
+  { valor: 'programacao', texto: 'Problema na programação da diária' },
+  { valor: 'outro', texto: 'Outro motivo' },
+];
+
+// Freelancer selecionado numa diária: confirmar, recusar (mesma rota de recusar) ou desistir depois.
+export const confirmarDiaria = (apiBase, token, vagaId) =>
+  requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/confirmar-diaria`, { method: 'POST' });
+export const recusarSelecao = recusarVagaDireta;
+export const desistirDiaria = (apiBase, token, vagaId, motivo) =>
+  requisitar(apiBase, token, `/on-demand/cadeiras-acionadas/${vagaId}/desistir-diaria`, {
+    method: 'POST',
+    ...enviarJson({ motivo: motivo || null }),
+  });
 
 export const desbloquearCadeiraDaVaga = (apiBase, token, cadeiraId) =>
   requisitar(apiBase, token, `/cadeiras/${cadeiraId}/desbloquear`, { method: 'PUT' });

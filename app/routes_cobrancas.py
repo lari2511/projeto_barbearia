@@ -125,6 +125,24 @@ def criar_pix_candidatura_vaga(
     return _criar(db, usuario_atual, Finalidade.CANDIDATURA_VAGA, {"vaga_id": dados.vaga_id})
 
 
+@router.get("/creditos-candidatura")
+def creditos_candidatura(
+    db: Session = Depends(get_db),
+    usuario_atual=Depends(get_current_user),
+):
+    """
+    Freelancer: saldo de créditos de candidatura (R$ 3,00 cada) e histórico de movimentações.
+    Só leitura: o saldo muda apenas no backend (Pix confirmado, escolha e cancelamento do dono).
+    """
+    if usuario_atual.tipo != "barbeiro":
+        raise HTTPException(status_code=403, detail="Apenas freelancers têm créditos de candidatura")
+    from app.cobrancas import candidatura_vaga
+    from app.routes_on_demand import _expirar_vagas_vencidas
+
+    _expirar_vagas_vencidas(db)
+    return candidatura_vaga.extrato(db, usuario_atual.id)
+
+
 @router.get("/{identificador}")
 def consultar_cobranca(
     identificador: str,

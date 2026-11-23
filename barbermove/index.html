@@ -41,10 +41,12 @@
     <meta name="description" content="Conecte-se com barbeiros profissionais ou ofereça seus serviços" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="BarberMove" />
-    <link rel="manifest" href="/manifest.json" />
-    
+    <!-- O <link rel="manifest"> e injetado no build pelo vite-plugin-pwa
+         (./manifest.webmanifest). Nao repetir aqui: /manifest.json nao existe. -->
+
     <title>BarberMove - Seu Barbeiro a um Toque</title>
     <!-- Tailwind será compilado localmente (CDN removido para evitar bloqueios em mobile) -->
     <style>

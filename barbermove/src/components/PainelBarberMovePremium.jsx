@@ -19,6 +19,7 @@ import BotaoVoltar from './BotaoVoltar';
 import { useBackHandler } from '../utils/useBackHandler';
 import { recusarVagaDireta, textoPercentual } from '../utils/vagas';
 import PagamentoPix from './PagamentoPix';
+import CreditosCandidatura from './CreditosCandidatura';
 import { criarPixCandidaturaVaga } from '../utils/cobrancasPix';
 
 const TIPO_VAGA_DIARIA = 'vaga_diaria'; // app/vagas.py
@@ -106,6 +107,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   // Taxa de candidatura (vaga de diária): Pix aberto abaixo do card da vaga. { vagaId, direta, cobranca, carregando, erro }
   const [pixCandidatura, setPixCandidatura] = useState(null);
   const [vagasCandidatadas, setVagasCandidatadas] = useState(() => new Set()); // ids de vaga que este freelancer ja se candidatou
+  const [versaoCreditos, setVersaoCreditos] = useState(0); // recarrega o card de créditos de candidatura
   // Sino de notificações (fonte única: Notificacao) — mesmo sistema já usado
   // no painel da barbearia (novo chamado, agendamento, vaga de cadeira, etc).
   const [notificacoes, setNotificacoes] = useState([]);
@@ -647,6 +649,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
 
   const candidaturaPagaConfirmada = (vagaId, direta) => {
     setVagasCandidatadas((prev) => new Set(prev).add(Number(vagaId)));
+    setVersaoCreditos((v) => v + 1);
     notify(
       direta ? 'Pagamento confirmado! Vaga aceita, aguarde o proprietário confirmar.' : 'Pagamento confirmado! Candidatura enviada ao proprietário.',
       'success'
@@ -950,6 +953,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
             const vaga = payload?.vaga;
             if (!vaga?.id) return;
             setVagasRelampago((prev) => prev.filter((item) => Number(item.id) !== Number(vaga.id)));
+            setVersaoCreditos((v) => v + 1); // escolha/cancelamento pode ter usado ou devolvido crédito
             return;
           }
 
@@ -1264,7 +1268,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
                 </div>
               )}
 
-              <MinhasVagasSelecionadas API_URL={API_URL} token={token} />
+              <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} />
 
               <div className="grid grid-cols-2 gap-3">
                 <button onClick={() => setTab('chamados')} className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 flex flex-col items-center gap-2 hover:border-orange-500 transition-colors">
@@ -1370,6 +1374,9 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
                   <p className="text-sm text-red-100 mt-1">Seu saldo atual é R$ {saldoCarteiraAtual.toFixed(2)}. Quite a fatura na aba Carteira para voltar a aceitar chamados.</p>
                 </div>
               )}
+
+              {/* Fora do bloco das vagas: o saldo aparece mesmo sem vaga aberta no momento. */}
+              <CreditosCandidatura API_URL={API_URL} token={token} versao={versaoCreditos} />
 
               {vagasDiaria.length > 0 && (
                 <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-3">

@@ -120,6 +120,10 @@ def _selecionar(http, loja, vaga_id, freelancer):
     assert http.post(f"{BASE}/{vaga_id}/candidatar-se", headers=headers).status_code == 200
     r = http.post(f"{BASE}/{vaga_id}/escolher-freelancer", json={"barbeiro_id": fid}, headers=loja["headers"])
     assert r.status_code == 200, r.text
+    if r.json().get("status") == regras_vagas.STATUS_AGUARDANDO_CONFIRMACAO:
+        # Diária (2026-11-17): a seleção só vale depois que o freelancer CONFIRMA.
+        r = http.post(f"{BASE}/{vaga_id}/confirmar-diaria", headers=headers)
+        assert r.status_code == 200, r.text
 
 
 def _chamar(http, loja, cliente_headers, barbeiro_id=None, cadeira_id=None):
@@ -466,7 +470,9 @@ def test_dono_dispensa_escolhido_antes_do_desbloqueio(http):
     fre = _freelancer("f1@t.com")
     _selecionar(http, loja, vaga, fre)
 
-    assert http.post(f"{BASE}/{vaga}/cancelar", headers=loja["headers"]).status_code == 200
+    # "Cancelar seleção": motivo obrigatório.
+    assert http.post(f"{BASE}/{vaga}/cancelar", headers=loja["headers"]).status_code == 400
+    assert http.post(f"{BASE}/{vaga}/cancelar", json={"motivo": "imprevisto"}, headers=loja["headers"]).status_code == 200
     assert _resumo(http, loja)["vagas_disponiveis_para_anunciar"] == 1
     assert http.get("/api/v1/vagas/minhas-selecoes", headers=fre[1]).json() == []
     assert http.post(f"/api/v1/vagas/{vaga}/chat", json={"mensagem": "oi"}, headers=fre[1]).status_code == 409

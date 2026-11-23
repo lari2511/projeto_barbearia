@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
+	<string>pt-BR</string>
 	<key>CFBundleDisplayName</key>
         <string>BarberMove</string>
 	<key>CFBundleExecutable</key>
@@ -28,13 +28,11 @@
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>armv7</string>
+		<string>arm64</string>
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
-		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
@@ -43,6 +41,14 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>O BarberMove usa sua localização para mostrar barbearias e profissionais próximos e acompanhar o deslocamento até o atendimento.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>O BarberMove usa a câmera para você tirar fotos do seu perfil, do portfólio e dos documentos de verificação.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>O BarberMove acessa suas fotos para você escolher imagens do seu perfil, do portfólio e dos documentos de verificação.</string>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
 </dict>

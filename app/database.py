@@ -192,4 +192,37 @@ def _init_db_tabelas():
                 connection.execute(text("ALTER TABLE cadeiras_contratadas ADD COLUMN data_inicio_periodo TIMESTAMP"))
                 print("[migracao] Coluna cadeiras_contratadas.data_inicio_periodo criada")
 
+    if "candidaturas_pagas" in inspector.get_table_names():
+        colunas_existentes = {coluna["name"] for coluna in inspector.get_columns("candidaturas_pagas")}
+        if "consumido_em" not in colunas_existentes:
+            with engine.begin() as connection:
+                # TIMESTAMP (não DATETIME): o Postgres de produção não aceita DATETIME.
+                connection.execute(text("ALTER TABLE candidaturas_pagas ADD COLUMN consumido_em TIMESTAMP"))
+                print("[migracao] Coluna candidaturas_pagas.consumido_em criada")
+
+    if "cadeiras_acionadas_candidaturas" in inspector.get_table_names():
+        colunas_existentes = {coluna["name"] for coluna in inspector.get_columns("cadeiras_acionadas_candidaturas")}
+        if "status" not in colunas_existentes:
+            with engine.begin() as connection:
+                # Candidaturas existentes nascem como enviadas; quem já estava escolhido sob a
+                # regra antiga (vaga aguardando_desbloqueio/ocupada) passa a contar como CONFIRMADO.
+                connection.execute(text(
+                    "ALTER TABLE cadeiras_acionadas_candidaturas "
+                    "ADD COLUMN status VARCHAR(40) NOT NULL DEFAULT 'CANDIDATURA_ENVIADA'"
+                ))
+                connection.execute(text(
+                    "UPDATE cadeiras_acionadas_candidaturas SET status = 'CONFIRMADO' WHERE EXISTS ("
+                    " SELECT 1 FROM cadeiras_acionadas v WHERE v.id = cadeiras_acionadas_candidaturas.vaga_id"
+                    " AND v.barbeiro_id = cadeiras_acionadas_candidaturas.barbeiro_id"
+                    " AND v.status IN ('aguardando_desbloqueio', 'ocupada_por_barbeiro'))"
+                ))
+                print("[migracao] Coluna cadeiras_acionadas_candidaturas.status criada")
+        if "status_atualizado_em" not in colunas_existentes:
+            with engine.begin() as connection:
+                # TIMESTAMP (não DATETIME): o Postgres de produção não aceita DATETIME.
+                connection.execute(text(
+                    "ALTER TABLE cadeiras_acionadas_candidaturas ADD COLUMN status_atualizado_em TIMESTAMP"
+                ))
+                print("[migracao] Coluna cadeiras_acionadas_candidaturas.status_atualizado_em criada")
+
     print("--- Banco de dados inicializado com sucesso ---")

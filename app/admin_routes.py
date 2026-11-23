@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from datetime import datetime
+from typing import Optional
 
 from app.database import get_db
 from app.models import (
@@ -88,6 +89,55 @@ def testar_autenticacao(admin = Depends(verificar_admin)):
 # ============================================================================
 # ENDPOINTS DA API
 # ============================================================================
+
+@router.get("/api/vagas/eventos-selecao")
+def eventos_selecao_vagas(
+    vaga_id: Optional[int] = None,
+    freelancer_id: Optional[int] = None,
+    barbearia_id: Optional[int] = None,
+    tipo: Optional[str] = None,
+    limite: int = 200,
+    db: Session = Depends(get_db),
+    admin = Depends(verificar_admin)
+):
+    """
+    Histórico das seleções de diária (seleção, confirmação, recusa, cancelamento pelo proprietário
+    com motivo e devolução de crédito, desistência do freelancer). Só leitura.
+    """
+    from app.models import EventoSelecaoVaga
+    from app.vagas_selecao import serializar_evento
+
+    q = db.query(EventoSelecaoVaga)
+    if vaga_id is not None:
+        q = q.filter(EventoSelecaoVaga.vaga_id == vaga_id)
+    if freelancer_id is not None:
+        q = q.filter(EventoSelecaoVaga.freelancer_id == freelancer_id)
+    if barbearia_id is not None:
+        q = q.filter(EventoSelecaoVaga.barbearia_id == barbearia_id)
+    if tipo:
+        q = q.filter(EventoSelecaoVaga.tipo == tipo)
+    eventos = q.order_by(EventoSelecaoVaga.id.desc()).limit(max(1, min(limite, 1000))).all()
+
+    # Nomes e cadeira para a consulta administrativa (uma consulta por tabela, sem N+1).
+    from app.models import CadeiraAcionada
+    ids_usuarios = {i for e in eventos for i in (e.freelancer_id, e.autor_id) if i}
+    nomes = dict(db.query(Usuario.id, Usuario.nome).filter(Usuario.id.in_(ids_usuarios)).all()) if ids_usuarios else {}
+    ids_barbearias = {e.barbearia_id for e in eventos if e.barbearia_id}
+    barbearias = dict(db.query(Barbearia.id, Barbearia.nome).filter(Barbearia.id.in_(ids_barbearias)).all()) if ids_barbearias else {}
+    ids_vagas = {e.vaga_id for e in eventos if e.vaga_id}
+    vagas = {v.id: v for v in db.query(CadeiraAcionada).filter(CadeiraAcionada.id.in_(ids_vagas)).all()} if ids_vagas else {}
+
+    resposta = []
+    for e in eventos:
+        item = serializar_evento(e)
+        vaga = vagas.get(e.vaga_id)
+        item["freelancer_nome"] = nomes.get(e.freelancer_id)
+        item["autor_nome"] = nomes.get(e.autor_id)
+        item["barbearia_nome"] = barbearias.get(e.barbearia_id)
+        item["cadeira_numero"] = vaga.cadeira.numero if vaga is not None and vaga.cadeira else None
+        resposta.append(item)
+    return resposta
+
 
 @router.get("/api/pendentes")
 def listar_pendentes(
@@ -1582,6 +1632,7 @@ _DASHBOARD_HTML = r"""
                         ${linha('🏪', 'PROPRIETÁRIOS CADASTRADOS', '', "ir('lista', {tipo:'barbearia', situacao:'aprovado'})")}
                         ${linha('💳', 'CADEIRAS / PAGAMENTOS', '', "ir('cadeiras')")}
                         ${linha('💬', 'AVALIAÇÕES / RECLAMAÇÕES', '', "ir('avaliacoesMenu', {alvo:'barbearia'})")}
+                        ${linha('🪑', 'SELEÇÕES DE DIÁRIA', 'Cancelamentos de seleção e histórico', "ir('selecoes', {tipo:'CANCELADO_PELO_PROPRIETARIO'})")}
                     </div>`;
                 // Fluxo de pendentes só aparece se existir alguém aguardando análise.
                 try {
@@ -1591,6 +1642,59 @@ _DASHBOARD_HTML = r"""
                         el.outerHTML = linha('🆕', 'NOVOS PROPRIETÁRIOS', 'Pendentes de análise', "ir('lista', {tipo:'barbearia', situacao:'pendente'})", pend.length);
                     }
                 } catch (_) {}
+            };
+
+            // Histórico das seleções de diária (só leitura): /api/vagas/eventos-selecao.
+            const EVENTO_SELECAO = {
+                SELECIONADO: ['Selecionado pelo proprietário', 'var(--cinza)'],
+                CONFIRMADO: ['Diária confirmada pelo freelancer', '#22c55e'],
+                RECUSADO_PELO_FREELANCER: ['Recusada pelo freelancer', 'var(--cinza)'],
+                CANCELADO_PELO_PROPRIETARIO: ['Seleção cancelada pelo proprietário', '#ef4444'],
+                DESISTENCIA_PELO_FREELANCER: ['Desistência do freelancer', '#f97316'],
+            };
+            const ESTADO_VAGA = {
+                disponivel: 'Aberta',
+                aguardando_confirmacao: 'Selecionado, sem confirmar',
+                aguardando_desbloqueio: 'Confirmada, aguardando chegada',
+                ocupada_por_barbeiro: 'Freelancer já na barbearia',
+                cancelada: 'Cancelada',
+            };
+
+            VIEWS.selecoes = async (p) => {
+                const soCancel = p.tipo === 'CANCELADO_PELO_PROPRIETARIO';
+                app.innerHTML = topo('🪑 SELEÇÕES DE DIÁRIA') + `
+                    <div class="acoes" style="margin-bottom:12px">
+                        <button class="btn ${soCancel ? 'btn-laranja' : 'btn-neutro'}" onclick="render('selecoes', {tipo:'CANCELADO_PELO_PROPRIETARIO'})">CANCELAMENTOS</button>
+                        <button class="btn ${soCancel ? 'btn-neutro' : 'btn-laranja'}" onclick="render('selecoes', {})">TODOS OS EVENTOS</button>
+                    </div>
+                    <div class="rows" id="lista"><div class="carregando">Carregando...</div></div>`;
+                const box = document.getElementById('lista');
+                try {
+                    const lista = await api('/vagas/eventos-selecao' + (soCancel ? '?tipo=CANCELADO_PELO_PROPRIETARIO' : ''));
+                    document.getElementById('tituloSub').textContent = `${lista.length} registro${lista.length === 1 ? '' : 's'}`;
+                    if (!lista.length) {
+                        box.innerHTML = `<div class="vazio">${soCancel ? 'Nenhuma seleção cancelada.' : 'Nenhum evento registrado.'}</div>`;
+                        return;
+                    }
+                    box.innerHTML = lista.map(e => {
+                        const [rotulo, cor] = EVENTO_SELECAO[e.tipo] || [e.tipo, 'var(--cinza)'];
+                        const cadeira = e.cadeira_numero ? `Cadeira ${e.cadeira_numero}` : `Vaga #${e.vaga_id}`;
+                        return `
+                            <div class="item">
+                                <h3>${esc(e.barbearia_nome || ('Barbearia #' + e.barbearia_id))}</h3>
+                                <p style="color:${cor};font-weight:800">${rotulo}</p>
+                                <p>🪑 ${cadeira} · diária de ${dataBR(e.dia_diaria)}</p>
+                                <p>👤 Freelancer: ${esc(e.freelancer_nome || (e.freelancer_id ? '#' + e.freelancer_id : '—'))}</p>
+                                <p>✍️ Feito por: ${esc(e.autor_nome || ('#' + e.autor_id))}</p>
+                                <p>📍 Estado no momento: ${esc(ESTADO_VAGA[e.estado_anterior] || e.estado_anterior || '—')}</p>
+                                ${e.motivo_texto ? `<p>📝 Motivo: ${esc(e.motivo_texto)}</p>` : ''}
+                                ${e.tipo === 'CANCELADO_PELO_PROPRIETARIO'
+                                    ? `<p>💳 Crédito: ${e.credito_devolvido ? dinheiro(e.credito_devolvido) + ' devolvido' : 'não consumido (nada a devolver)'}</p>`
+                                    : ''}
+                                <p>🕒 ${dataHoraBR(e.criado_em)}</p>
+                            </div>`;
+                    }).join('');
+                } catch (err) { box.innerHTML = erroHtml(err); }
             };
 
             VIEWS.cadeiras = async () => {

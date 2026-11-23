@@ -1212,9 +1212,38 @@ class CadeiraAcionadaCandidatura(Base):
     vaga_id = Column(Integer, ForeignKey("cadeiras_acionadas.id"), nullable=False, index=True)
     barbeiro_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+    # CANDIDATURA_ENVIADA | SELECIONADO_AGUARDANDO_CONFIRMACAO | CONFIRMADO | RECUSADO_PELO_FREELANCER
+    # | CANCELADO_PELO_PROPRIETARIO | DESISTENCIA_PELO_FREELANCER (constantes em app/vagas_selecao.py).
+    # Presença na barbearia continua em Usuario.presente_em_local / vaga ocupada_por_barbeiro.
+    status = Column(String(40), nullable=False, default="CANDIDATURA_ENVIADA", index=True)
+    status_atualizado_em = Column(DateTime, nullable=True)
 
     vaga = relationship("CadeiraAcionada")
     barbeiro = relationship("Usuario", foreign_keys=[barbeiro_id])
+
+
+class EventoSelecaoVaga(Base):
+    """
+    Histórico das ações sobre a seleção de um freelancer numa vaga (só inserção, para o ADM):
+    seleção, confirmação, recusa, cancelamento pelo proprietário e desistência do freelancer.
+    Sem FK em vaga/candidatura: o registro sobrevive à remoção delas.
+    """
+    __tablename__ = "eventos_selecao_vaga"
+
+    id = Column(Integer, primary_key=True, index=True)
+    vaga_id = Column(Integer, nullable=False, index=True)
+    barbearia_id = Column(Integer, nullable=True, index=True)
+    freelancer_id = Column(Integer, nullable=True, index=True)
+    candidatura_id = Column(Integer, nullable=True)
+    autor_id = Column(Integer, nullable=False, index=True)  # quem fez a ação (dono ou freelancer)
+    tipo = Column(String(40), nullable=False, index=True)
+    estado_anterior = Column(String(40), nullable=True)  # status da vaga no momento da ação
+    estado_novo = Column(String(40), nullable=True)
+    motivo = Column(String(60), nullable=True)
+    motivo_detalhe = Column(String(500), nullable=True)
+    dia_diaria = Column(Date, nullable=True)
+    credito_devolvido = Column(Float, nullable=True)  # valor devolvido ao freelancer nesta ação
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class MensagemVaga(Base):
@@ -1453,11 +1482,17 @@ class CandidaturaPaga(Base):
     """
     Pix aprovado da taxa de candidatura a uma vaga de diária (finalidade CANDIDATURA_VAGA).
 
-    Uma linha por cobrança (cobranca_id único): um pagamento libera no máximo UMA candidatura.
-    - CONCLUIDA: a candidatura foi registrada (vaga_utilizada_id / candidatura_id).
-    - CREDITO: pago, mas a candidatura não pôde ser concluída (vaga fechou, falha); a próxima
-      candidatura do freelancer usa este crédito em vez de cobrar de novo.
-    Sem FK em freelancer/vaga/candidatura: a candidatura pode ser apagada (recusa da vaga enviada).
+    Cada linha é UM crédito de R$ 3,00 do freelancer (cobranca_id único: um Pix = um crédito).
+    O saldo do freelancer é calculado só daqui (app/cobrancas/candidatura_vaga.py):
+    - CREDITO: livre; a próxima candidatura usa este crédito em vez de gerar Pix.
+    - VINCULADO: preso à candidatura em andamento (vaga_utilizada_id / candidatura_id); ainda
+      conta no saldo. Volta a CREDITO se o dono não escolher o freelancer.
+    - CONSUMIDO: o dono escolheu o freelancer; saiu do saldo. Se o dono cancelar depois da
+      escolha, volta a CREDITO (devolução).
+    - CONCLUIDA: estado antigo (antes de 2026-11-17, consumia na candidatura); é tratado como
+      VINCULADO e convertido na reconciliação.
+    Sem FK em freelancer/vaga/candidatura: a candidatura pode ser apagada e o registro fica.
+    Movimentações: MovimentacaoCreditoCandidatura.
     """
     __tablename__ = "candidaturas_pagas"
 
@@ -1466,12 +1501,38 @@ class CandidaturaPaga(Base):
     freelancer_id = Column(Integer, nullable=False, index=True)
     vaga_id = Column(Integer, nullable=False, index=True)  # vaga para a qual o Pix foi gerado
     valor = Column(Float, nullable=False)
-    status = Column(String(20), nullable=False, index=True)  # CONCLUIDA | CREDITO
+    status = Column(String(20), nullable=False, index=True)  # CREDITO | VINCULADO | CONSUMIDO (| CONCLUIDA legado)
     vaga_utilizada_id = Column(Integer, nullable=True, index=True)
     candidatura_id = Column(Integer, nullable=True)
     observacao = Column(String, nullable=True)
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
-    concluida_em = Column(DateTime, nullable=True)
+    concluida_em = Column(DateTime, nullable=True)  # último vínculo a uma candidatura
+    consumido_em = Column(DateTime, nullable=True)
+
+
+class MovimentacaoCreditoCandidatura(Base):
+    """
+    Histórico dos créditos de candidatura (só inserção, nunca editado nem apagado).
+
+    `valor` é o efeito no saldo: +3 (gerado, devolvido), -3 (consumido) ou 0 (Pix confirmado,
+    vinculado, desvinculado: só informativos). `chave` única = idempotência: o mesmo evento
+    nunca é gravado duas vezes, nem com webhook repetido ou clique duplo.
+    Sem FK em vaga/candidatura: o registro sobrevive à remoção delas.
+    """
+    __tablename__ = "movimentacoes_credito_candidatura"
+
+    id = Column(Integer, primary_key=True, index=True)
+    freelancer_id = Column(Integer, nullable=False, index=True)
+    credito_id = Column(Integer, ForeignKey("candidaturas_pagas.id"), nullable=False, index=True)
+    cobranca_id = Column(Integer, nullable=True, index=True)
+    vaga_id = Column(Integer, nullable=True, index=True)
+    candidatura_id = Column(Integer, nullable=True)
+    tipo = Column(String(30), nullable=False, index=True)
+    valor = Column(Float, nullable=False, default=0.0)
+    saldo_depois = Column(Float, nullable=False)
+    descricao = Column(String, nullable=False)
+    chave = Column(String(120), nullable=False, unique=True, index=True)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
 class AceiteDocumento(Base):

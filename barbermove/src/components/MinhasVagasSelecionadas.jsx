@@ -1,14 +1,32 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
 import ChatVaga from './ChatVaga';
-import { aoReceberMensagemVaga, buscarMinhasSelecoes, textoPercentual } from '../utils/vagas';
+import {
+  aoReceberMensagemVaga,
+  buscarMinhasSelecoes,
+  confirmarDiaria,
+  desistirDiaria,
+  recusarSelecao,
+  textoPercentual,
+} from '../utils/vagas';
 
 const INTERVALO_ATUALIZACAO_MS = 15000;
 
-// Vagas para as quais o freelancer foi escolhido, com acesso ao chat privado de cada uma.
-export default function MinhasVagasSelecionadas({ API_URL, token }) {
+const textoDia = (iso) => {
+  if (!iso) return 'hoje';
+  const [, m, d] = String(iso).split('-');
+  return `${d}/${m}`;
+};
+
+// Vagas para as quais o freelancer foi selecionado. Diária: a seleção só vale depois que ele
+// CONFIRMA (ou RECUSA); depois de confirmar, pode DESISTIR. Todas as regras ficam no backend.
+export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
   const [vagas, setVagas] = useState([]);
   const [chatVaga, setChatVaga] = useState(null);
+  const [acao, setAcao] = useState(null); // `${tipo}-${vagaId}` em andamento
+  const [desistencia, setDesistencia] = useState(null); // { vaga, motivo }
+
+  const avisar = (texto, tipo) => (notify ? notify(texto, tipo) : null);
 
   const carregar = useCallback(async () => {
     try {
@@ -30,40 +48,153 @@ export default function MinhasVagasSelecionadas({ API_URL, token }) {
     };
   }, [carregar, token]);
 
+  const executar = async (chave, fn, sucesso) => {
+    setAcao(chave);
+    try {
+      await fn();
+      avisar(sucesso, 'success');
+    } catch (err) {
+      avisar(err?.message || 'Não foi possível concluir agora. Tente novamente.', 'error');
+    } finally {
+      setAcao(null);
+      carregar();
+    }
+  };
+
+  const confirmar = (vaga) => executar(
+    `confirmar-${vaga.id}`,
+    () => confirmarDiaria(API_URL, token, vaga.id),
+    'Diária confirmada! O proprietário foi avisado.',
+  );
+
+  const recusar = (vaga) => {
+    if (!window.confirm(`Recusar a diária da ${vaga.barbearia_nome}? O proprietário poderá escolher outro freelancer.`)) return;
+    executar(`recusar-${vaga.id}`, () => recusarSelecao(API_URL, token, vaga.id), 'Vaga recusada. Seu crédito continua disponível.');
+  };
+
+  const concluirDesistencia = () => {
+    const { vaga, motivo } = desistencia;
+    setDesistencia(null);
+    executar(
+      `desistir-${vaga.id}`,
+      () => desistirDiaria(API_URL, token, vaga.id, motivo.trim()),
+      'Desistência registrada. O proprietário foi avisado.',
+    );
+  };
+
   if (vagas.length === 0 && !chatVaga) return null;
 
   return (
     <div className="rounded-2xl border border-emerald-600/40 bg-emerald-950/10 p-4 space-y-2" data-testid="minhas-vagas">
-      <p className="text-xs font-bold text-emerald-300 uppercase tracking-wide">Você foi escolhido</p>
-      {vagas.map((vaga) => (
-        <div key={vaga.id} className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-900/80 p-3">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-white truncate">{vaga.barbearia_nome}</p>
-            {textoPercentual(vaga.percentual_freelancer) && (
-              <p className="text-xs font-semibold text-emerald-300">
-                Combinado: {textoPercentual(vaga.percentual_freelancer)} de cada serviço realizado
-              </p>
+      <p className="text-xs font-bold text-emerald-300 uppercase tracking-wide">Você foi selecionado</p>
+      {vagas.map((vaga) => {
+        const pendente = vaga.status === 'aguardando_confirmacao';
+        const aguardandoChegada = vaga.status === 'aguardando_desbloqueio';
+        const podeDesistir = aguardandoChegada && vaga.tipo_servico === 'vaga_diaria';
+        let explicacao = 'Cadeira liberada.';
+        if (pendente) explicacao = 'Você foi selecionado para esta diária. Confirme se puder comparecer.';
+        else if (aguardandoChegada && vaga.cadeira_bloqueada) explicacao = 'Diária confirmada. A barbearia libera a cadeira quando você chegar.';
+        else if (aguardandoChegada) explicacao = 'Diária confirmada. Ao chegar, marque-se como PRESENTE nesta barbearia.';
+        return (
+          <div key={vaga.id} className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-white truncate">{vaga.barbearia_nome}</p>
+                <p className="text-[11px] text-zinc-400">Diária de {textoDia(vaga.dia)}</p>
+                {textoPercentual(vaga.percentual_freelancer) && (
+                  <p className="text-xs font-semibold text-emerald-300">
+                    Combinado: {textoPercentual(vaga.percentual_freelancer)} de cada serviço realizado
+                  </p>
+                )}
+                <p className="text-xs text-zinc-400">{explicacao}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatVaga({ id: vaga.id, titulo: vaga.barbearia_nome })}
+                className="relative shrink-0 inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-700"
+              >
+                <MessageCircle size={14} /> Chat
+                {vaga.nao_lidas > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-[9px] font-black flex items-center justify-center">
+                    {vaga.nao_lidas}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {pendente && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  data-testid="confirmar-diaria"
+                  onClick={() => confirmar(vaga)}
+                  disabled={!!acao}
+                  className="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  CONFIRMAR DIÁRIA
+                </button>
+                <button
+                  type="button"
+                  data-testid="recusar-vaga"
+                  onClick={() => recusar(vaga)}
+                  disabled={!!acao}
+                  className="flex-1 rounded-lg border border-red-600/50 px-3 py-2 text-xs font-black text-red-300 hover:bg-red-600/10 disabled:opacity-50"
+                >
+                  RECUSAR VAGA
+                </button>
+              </div>
             )}
-            <p className="text-xs text-zinc-400">
-              {vaga.cadeira_bloqueada
-                ? 'A barbearia libera a cadeira quando você chegar. Até lá, você não recebe chamados dela.'
-                : 'Cadeira liberada.'}
-            </p>
+
+            {podeDesistir && (
+              <button
+                type="button"
+                data-testid="desistir-diaria"
+                onClick={() => setDesistencia({ vaga, motivo: '' })}
+                disabled={!!acao}
+                className="w-full rounded-lg border border-zinc-700 px-3 py-1.5 text-[11px] font-bold text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                DESISTIR DA DIÁRIA
+              </button>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => setChatVaga({ id: vaga.id, titulo: vaga.barbearia_nome })}
-            className="relative shrink-0 inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white hover:bg-zinc-700"
-          >
-            <MessageCircle size={14} /> Chat
-            {vaga.nao_lidas > 0 && (
-              <span className="absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-[9px] font-black flex items-center justify-center">
-                {vaga.nao_lidas}
-              </span>
-            )}
-          </button>
+        );
+      })}
+
+      {desistencia && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-sm rounded-2xl border border-zinc-700 bg-zinc-900 p-4 space-y-3">
+            <p className="text-sm font-black text-white">Desistir da diária?</p>
+            <p className="text-xs text-zinc-300">
+              A diária da {desistencia.vaga.barbearia_nome} será encerrada e o proprietário será avisado na hora.
+              O crédito de R$ 3,00 usado nesta diária não é devolvido automaticamente.
+            </p>
+            <textarea
+              value={desistencia.motivo}
+              onChange={(e) => setDesistencia((d) => ({ ...d, motivo: e.target.value.slice(0, 500) }))}
+              placeholder="Motivo (opcional)"
+              rows={3}
+              className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setDesistencia(null)}
+                className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={concluirDesistencia}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white"
+              >
+                Confirmar desistência
+              </button>
+            </div>
+          </div>
         </div>
-      ))}
+      )}
+
       {chatVaga && (
         <ChatVaga
           token={token}

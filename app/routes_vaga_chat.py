@@ -17,9 +17,11 @@ from app.models import Barbearia, CadeiraAcionada, MensagemVaga, Notificacao, Us
 from app.realtime import broadcast_event
 from app.routes import get_current_user
 from app.vagas import (
+    STATUS_AGUARDANDO_CONFIRMACAO,
     STATUS_AGUARDANDO_DESBLOQUEIO,
     STATUS_OCUPADA,
     cadeira_esta_bloqueada,
+    dia_da_diaria,
     vagas_ativas,
 )
 
@@ -27,7 +29,8 @@ router = APIRouter(prefix="/api/v1/vagas", tags=["Chat da vaga"])
 
 TAMANHO_MAXIMO_MENSAGEM = 2000
 TIPO_NOTIFICACAO = "vaga_chat"
-STATUS_COM_CHAT_ABERTO = (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA)
+# Chat abre já na seleção (antes da confirmação) para dono e freelancer combinarem a diária.
+STATUS_COM_CHAT_ABERTO = (STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA)
 
 
 class EnviarMensagem(BaseModel):
@@ -116,6 +119,9 @@ def minhas_selecoes(db: Session = Depends(get_db), usuario: Usuario = Depends(ge
             "barbearia_id": vaga.barbearia_id,
             "barbearia_nome": vaga.barbearia.nome if vaga.barbearia else "Barbearia",
             "status": vaga.status,
+            "tipo_servico": vaga.tipo_servico,
+            "barbearia_endereco": vaga.barbearia.endereco if vaga.barbearia else None,
+            "dia": dia_da_diaria(vaga).isoformat() if dia_da_diaria(vaga) else None,
             "cadeira_bloqueada": cadeira_esta_bloqueada(vaga.cadeira),
             "percentual_freelancer": vaga.percentual_freelancer,
             "nao_lidas": nao_lidas.get(vaga.id, 0),
