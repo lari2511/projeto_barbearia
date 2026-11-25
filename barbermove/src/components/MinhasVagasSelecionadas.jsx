@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { MessageCircle, XCircle } from 'lucide-react';
 import ChatVaga from './ChatVaga';
+import JanelaConfirmacao from './JanelaConfirmacao';
 import {
   aoReceberMensagemVaga,
   buscarMinhasSelecoes,
@@ -179,126 +179,105 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
         );
       })}
 
-      {recusa && createPortal(
-        // Portal no <body> e acima da barra inferior (z-50 no painel): abre no alto da tela,
-        // respeita a área segura e limita a altura à tela visível. Os motivos rolam por dentro;
-        // título e botões ficam sempre à vista.
-        <div
-          className="fixed inset-0 z-[2400] flex items-start justify-center bg-black/70 px-4"
-          style={{
-            paddingTop: 'calc(env(safe-area-inset-top, 0px) + 24px)',
-            paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 16px)',
-          }}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="titulo-recusar-vaga"
-          data-testid="modal-recusar-vaga"
-        >
-          <div className="flex w-full max-w-sm max-h-full flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl">
-            <p id="titulo-recusar-vaga" className="shrink-0 px-4 pt-4 pb-2 text-sm font-black text-white">Recusar vaga</p>
-            {recusa.etapa === 'motivo' ? (
-              <>
-                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-3 space-y-3" data-testid="modal-recusar-conteudo">
-                  <p className="text-xs text-zinc-300">
-                    Tem certeza de que deseja recusar esta vaga? O proprietário da barbearia será notificado.
-                  </p>
-                  <p className="text-[11px] font-bold text-zinc-400 uppercase">Motivo (obrigatório)</p>
-                  <div className="space-y-0.5">
-                    {MOTIVOS_RECUSAR_VAGA.map((m) => (
-                      <label key={m.valor} className="flex items-center gap-2 rounded-lg py-1.5 text-xs text-zinc-200">
-                        <input
-                          type="radio"
-                          name="motivo-recusar-vaga"
-                          value={m.valor}
-                          checked={recusa.motivo === m.valor}
-                          onChange={() => setRecusa((r) => ({ ...r, motivo: m.valor }))}
-                          className="shrink-0"
-                        />
-                        {m.texto}
-                      </label>
-                    ))}
-                  </div>
-                  {recusa.motivo === 'outro' && (
-                    <textarea
-                      value={recusa.detalhe}
-                      onChange={(e) => setRecusa((r) => ({ ...r, detalhe: e.target.value.slice(0, 500) }))}
-                      onFocus={(e) => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' })}
-                      placeholder="Descreva o motivo"
-                      rows={3}
-                      className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
-                    />
-                  )}
-                </div>
-                <div className="shrink-0 flex gap-2 border-t border-zinc-800 px-4 py-3">
-                  <button type="button" onClick={() => setRecusa(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
-                    Voltar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!motivoRecusaValido(recusa)}
-                    onClick={() => setRecusa((r) => ({ ...r, etapa: 'confirmar' }))}
-                    className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white disabled:opacity-40"
-                  >
-                    Continuar
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-3">
-                  <p className="text-xs text-zinc-300">
-                    Confirma a recusa da diária da <b>{recusa.vaga.barbearia_nome}</b>? Motivo: {textoMotivoRecusa(recusa)}.
-                    {' '}Seu crédito de candidatura continua disponível.
-                  </p>
-                </div>
-                <div className="shrink-0 flex gap-2 border-t border-zinc-800 px-4 py-3">
-                  <button type="button" onClick={() => setRecusa((r) => ({ ...r, etapa: 'motivo' }))} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
-                    Voltar
-                  </button>
-                  <button type="button" data-testid="confirmar-recusa" onClick={concluirRecusa} className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white">
-                    Sim, recusar vaga
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
-
-      {desistencia && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-700 bg-zinc-900 p-4 space-y-3">
-            <p className="text-sm font-black text-white">Desistir da diária?</p>
-            <p className="text-xs text-zinc-300">
-              A diária da {desistencia.vaga.barbearia_nome} será encerrada e o proprietário será avisado na hora.
-              O crédito de R$ 3,00 usado nesta diária não é devolvido automaticamente.
-            </p>
-            <textarea
-              value={desistencia.motivo}
-              onChange={(e) => setDesistencia((d) => ({ ...d, motivo: e.target.value.slice(0, 500) }))}
-              placeholder="Motivo (opcional)"
-              rows={3}
-              className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setDesistencia(null)}
-                className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white"
-              >
+      {recusa && (
+        <JanelaConfirmacao
+          titulo="Recusar vaga"
+          testId="modal-recusar-vaga"
+          idConteudo="modal-recusar-conteudo"
+          rodape={recusa.etapa === 'motivo' ? (
+            <>
+              <button type="button" onClick={() => setRecusa(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
                 Voltar
               </button>
               <button
                 type="button"
-                onClick={concluirDesistencia}
-                className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white"
+                disabled={!motivoRecusaValido(recusa)}
+                onClick={() => setRecusa((r) => ({ ...r, etapa: 'confirmar' }))}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white disabled:opacity-40"
               >
+                Continuar
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => setRecusa((r) => ({ ...r, etapa: 'motivo' }))} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
+                Voltar
+              </button>
+              <button type="button" data-testid="confirmar-recusa" onClick={concluirRecusa} className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white">
+                Sim, recusar vaga
+              </button>
+            </>
+          )}
+        >
+          {recusa.etapa === 'motivo' ? (
+            <>
+              <p className="text-xs text-zinc-300">
+                Tem certeza de que deseja recusar esta vaga? O proprietário da barbearia será notificado.
+              </p>
+              <p className="text-[11px] font-bold text-zinc-400 uppercase">Motivo (obrigatório)</p>
+              <div className="space-y-0.5">
+                {MOTIVOS_RECUSAR_VAGA.map((m) => (
+                  <label key={m.valor} className="flex items-center gap-2 rounded-lg py-1.5 text-xs text-zinc-200">
+                    <input
+                      type="radio"
+                      name="motivo-recusar-vaga"
+                      value={m.valor}
+                      checked={recusa.motivo === m.valor}
+                      onChange={() => setRecusa((r) => ({ ...r, motivo: m.valor }))}
+                      className="shrink-0"
+                    />
+                    {m.texto}
+                  </label>
+                ))}
+              </div>
+              {recusa.motivo === 'outro' && (
+                <textarea
+                  value={recusa.detalhe}
+                  onChange={(e) => setRecusa((r) => ({ ...r, detalhe: e.target.value.slice(0, 500) }))}
+                  onFocus={(e) => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+                  placeholder="Descreva o motivo"
+                  rows={3}
+                  className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
+                />
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-zinc-300">
+              Confirma a recusa da diária da <b>{recusa.vaga.barbearia_nome}</b>? Motivo: {textoMotivoRecusa(recusa)}.
+              {' '}Seu crédito de candidatura continua disponível.
+            </p>
+          )}
+        </JanelaConfirmacao>
+      )}
+
+      {desistencia && (
+        <JanelaConfirmacao
+          titulo="Desistir da diária?"
+          testId="modal-desistir-diaria"
+          rodape={
+            <>
+              <button type="button" onClick={() => setDesistencia(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
+                Voltar
+              </button>
+              <button type="button" onClick={concluirDesistencia} className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white">
                 Confirmar desistência
               </button>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        >
+          <p className="text-xs text-zinc-300">
+            A diária da {desistencia.vaga.barbearia_nome} será encerrada e o proprietário será avisado na hora.
+            O crédito de R$ 3,00 usado nesta diária não é devolvido automaticamente.
+          </p>
+          <textarea
+            value={desistencia.motivo}
+            onChange={(e) => setDesistencia((d) => ({ ...d, motivo: e.target.value.slice(0, 500) }))}
+            onFocus={(e) => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+            placeholder="Motivo (opcional)"
+            rows={3}
+            className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
+          />
+        </JanelaConfirmacao>
       )}
 
       {chatVaga && (

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, MessageCircle, Plus, UserX } from 'lucide-react';
 import ChatVaga from './ChatVaga';
+import JanelaConfirmacao from './JanelaConfirmacao';
 import FormularioVaga from './FormularioVaga';
 import {
   anunciarVagas,
@@ -389,77 +390,80 @@ export default function AnunciarVagas({ API_URL, token, notify, onVerPerfil, onA
       )}
 
       {cancelSelecao && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" data-testid="modal-cancelar-selecao">
-          <div className="w-full max-w-sm rounded-2xl border border-zinc-700 bg-zinc-900 p-4 space-y-3">
-            <p className="text-sm font-black text-white">Cancelar seleção</p>
-            {cancelSelecao.vaga.status === 'ocupada_por_barbeiro' && (
-              <p className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs font-bold text-amber-200">
-                Atenção: {cancelSelecao.vaga.barbeiro_nome || 'o freelancer'} já confirmou sua presença na barbearia.
+        <JanelaConfirmacao
+          titulo="Cancelar seleção"
+          testId="modal-cancelar-selecao"
+          rodape={cancelSelecao.etapa === 'motivo' ? (
+            <>
+              <button type="button" onClick={() => setCancelSelecao(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
+                Voltar
+              </button>
+              <button
+                type="button"
+                disabled={!motivoValido(cancelSelecao)}
+                onClick={() => setCancelSelecao((c) => ({ ...c, etapa: 'confirmar' }))}
+                className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white disabled:opacity-40"
+              >
+                Continuar
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={() => setCancelSelecao((c) => ({ ...c, etapa: 'motivo' }))} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2.5 text-xs font-bold text-white">
+                Voltar
+              </button>
+              <button type="button" onClick={concluirCancelamentoSelecao} className="flex-1 rounded-lg bg-red-600 px-3 py-2.5 text-xs font-black text-white">
+                Sim, cancelar seleção
+              </button>
+            </>
+          )}
+        >
+          {cancelSelecao.vaga.status === 'ocupada_por_barbeiro' && (
+            <p className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2 text-xs font-bold text-amber-200">
+              Atenção: {cancelSelecao.vaga.barbeiro_nome || 'o freelancer'} já confirmou sua presença na barbearia.
+            </p>
+          )}
+          {cancelSelecao.etapa === 'motivo' ? (
+            <>
+              <p className="text-xs text-zinc-300">
+                Tem certeza de que deseja cancelar esta seleção? O freelancer será notificado sobre o cancelamento.
               </p>
-            )}
-            {cancelSelecao.etapa === 'motivo' ? (
-              <>
-                <p className="text-xs text-zinc-300">
-                  Tem certeza de que deseja cancelar esta seleção? O freelancer será notificado sobre o cancelamento.
-                </p>
-                <p className="text-[11px] font-bold text-zinc-400 uppercase">Motivo (obrigatório)</p>
-                <div className="space-y-1.5">
-                  {MOTIVOS_CANCELAR_SELECAO.map((m) => (
-                    <label key={m.valor} className="flex items-center gap-2 text-xs text-zinc-200">
-                      <input
-                        type="radio"
-                        name="motivo-cancelar-selecao"
-                        value={m.valor}
-                        checked={cancelSelecao.motivo === m.valor}
-                        onChange={() => setCancelSelecao((c) => ({ ...c, motivo: m.valor }))}
-                      />
-                      {m.texto}
-                    </label>
-                  ))}
-                </div>
-                {cancelSelecao.motivo === 'outro' && (
-                  <textarea
-                    value={cancelSelecao.detalhe}
-                    onChange={(e) => setCancelSelecao((c) => ({ ...c, detalhe: e.target.value.slice(0, 500) }))}
-                    placeholder="Descreva a situação"
-                    rows={3}
-                    className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
-                  />
-                )}
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setCancelSelecao(null)} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white">
-                    Voltar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!motivoValido(cancelSelecao)}
-                    onClick={() => setCancelSelecao((c) => ({ ...c, etapa: 'confirmar' }))}
-                    className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white disabled:opacity-40"
-                  >
-                    Continuar
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-zinc-300">
-                  Confirma o cancelamento da seleção de <b>{cancelSelecao.vaga.barbeiro_nome || 'freelancer'}</b>?
-                  {' '}Motivo: {MOTIVOS_CANCELAR_SELECAO.find((m) => m.valor === cancelSelecao.motivo)?.texto}
-                  {cancelSelecao.motivo === 'outro' && cancelSelecao.detalhe.trim() ? ` — ${cancelSelecao.detalhe.trim()}` : ''}.
-                  {' '}Se o crédito de candidatura do freelancer já tiver sido usado, ele será devolvido.
-                </p>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => setCancelSelecao((c) => ({ ...c, etapa: 'motivo' }))} className="flex-1 rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white">
-                    Voltar
-                  </button>
-                  <button type="button" onClick={concluirCancelamentoSelecao} className="flex-1 rounded-lg bg-red-600 px-3 py-2 text-xs font-black text-white">
-                    Sim, cancelar seleção
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
+              <p className="text-[11px] font-bold text-zinc-400 uppercase">Motivo (obrigatório)</p>
+              <div className="space-y-0.5">
+                {MOTIVOS_CANCELAR_SELECAO.map((m) => (
+                  <label key={m.valor} className="flex items-center gap-2 rounded-lg py-1.5 text-xs text-zinc-200">
+                    <input
+                      type="radio"
+                      name="motivo-cancelar-selecao"
+                      value={m.valor}
+                      checked={cancelSelecao.motivo === m.valor}
+                      onChange={() => setCancelSelecao((c) => ({ ...c, motivo: m.valor }))}
+                      className="shrink-0"
+                    />
+                    {m.texto}
+                  </label>
+                ))}
+              </div>
+              {cancelSelecao.motivo === 'outro' && (
+                <textarea
+                  value={cancelSelecao.detalhe}
+                  onChange={(e) => setCancelSelecao((c) => ({ ...c, detalhe: e.target.value.slice(0, 500) }))}
+                  onFocus={(e) => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+                  placeholder="Descreva a situação"
+                  rows={3}
+                  className="w-full rounded-lg border border-zinc-700 bg-black/40 p-2 text-xs text-white"
+                />
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-zinc-300">
+              Confirma o cancelamento da seleção de <b>{cancelSelecao.vaga.barbeiro_nome || 'freelancer'}</b>?
+              {' '}Motivo: {MOTIVOS_CANCELAR_SELECAO.find((m) => m.valor === cancelSelecao.motivo)?.texto}
+              {cancelSelecao.motivo === 'outro' && cancelSelecao.detalhe.trim() ? ` — ${cancelSelecao.detalhe.trim()}` : ''}.
+              {' '}Se o crédito de candidatura do freelancer já tiver sido usado, ele será devolvido.
+            </p>
+          )}
+        </JanelaConfirmacao>
       )}
 
       {chatVaga && (
