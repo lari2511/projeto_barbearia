@@ -29,8 +29,12 @@ router = APIRouter(prefix="/api/v1/vagas", tags=["Chat da vaga"])
 
 TAMANHO_MAXIMO_MENSAGEM = 2000
 TIPO_NOTIFICACAO = "vaga_chat"
-# Chat abre já na seleção (antes da confirmação) para dono e freelancer combinarem a diária.
-STATUS_COM_CHAT_ABERTO = (STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA)
+# Cartões de "Você foi escolhido": seleção pendente, diária confirmada ou freelancer na cadeira.
+STATUS_SELECAO_EM_ANDAMENTO = (STATUS_AGUARDANDO_CONFIRMACAO, STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA)
+# Chat só depois que o freelancer CONFIRMA a diária (aguardando_confirmacao fica sem conversa,
+# para os dois lados e em todas as rotas: ler, enviar e marcar como lida).
+STATUS_COM_CHAT_ABERTO = (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA)
+MENSAGEM_CHAT_APOS_CONFIRMACAO = "O chat é liberado depois que o freelancer confirma a diária"
 
 
 class EnviarMensagem(BaseModel):
@@ -59,6 +63,8 @@ def _vaga_da_conversa(db: Session, vaga_id: int, usuario: Usuario) -> tuple:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Você não participa desta conversa")
     if not vaga.barbeiro_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="O chat é liberado quando o freelancer é escolhido")
+    if vaga.status == STATUS_AGUARDANDO_CONFIRMACAO:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MENSAGEM_CHAT_APOS_CONFIRMACAO)
 
     return vaga, (vaga.barbeiro_id if usuario.id == dono_id else dono_id)
 
@@ -101,7 +107,7 @@ def minhas_selecoes(db: Session = Depends(get_db), usuario: Usuario = Depends(ge
         for linha in db.query(CadeiraAcionada.barbearia_id)
         .filter(
             CadeiraAcionada.barbeiro_id == usuario.id,
-            CadeiraAcionada.status.in_(STATUS_COM_CHAT_ABERTO),
+            CadeiraAcionada.status.in_(STATUS_SELECAO_EM_ANDAMENTO),
         )
         .distinct()
         .all()
@@ -125,6 +131,7 @@ def minhas_selecoes(db: Session = Depends(get_db), usuario: Usuario = Depends(ge
             "cadeira_bloqueada": cadeira_esta_bloqueada(vaga.cadeira),
             "percentual_freelancer": vaga.percentual_freelancer,
             "nao_lidas": nao_lidas.get(vaga.id, 0),
+            "chat_liberado": vaga.status in STATUS_COM_CHAT_ABERTO,
         }
         for vaga in vagas
     ]

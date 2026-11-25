@@ -488,7 +488,8 @@ def test_recusar_vaga_nao_mexe_em_outras_candidaturas_nem_no_chat(ambiente):
     assert _minhas_selecoes(http, fh) == [v2]
     ext = _assert_consistente(http, fid, fh)
     assert [c["vaga_id"] for c in ext["creditos_vinculados"]] == [v2]
-    # Chat da seleção que continua ativa funciona dos dois lados.
+    # Chat da seleção que continua ativa funciona dos dois lados (depois de confirmar).
+    assert _confirmar(http, v2, fh).status_code == 200
     chat = f"/api/v1/vagas/{v2}/chat"
     assert http.post(chat, json={"mensagem": "oi"}, headers=fh).status_code == 201
     assert http.get(chat, headers=loja["headers"]).status_code == 200
@@ -509,4 +510,33 @@ def test_depois_de_confirmar_recusa_vira_desistencia(ambiente):
     d = http.post(f"{BASE}/{vaga_id}/desistir-diaria", json={"motivo": "Imprevisto"}, headers=fh)
     assert d.status_code == 200, d.text
     assert _status_candidatura(vaga_id, fid) == DESISTENCIA_PELO_FREELANCER
+    assert _extrato(http, fh)["saldo"] == 0.0
+
+
+# ---------------------------------------------------------------- chat só depois da confirmação
+
+def test_chat_so_depois_de_confirmar_a_diaria(ambiente):
+    http, mp = ambiente
+    loja, (vaga_id,), fid, fh = _candidato_pago(http, mp)
+    _selecionar(http, loja, vaga_id, fid)
+    chat = f"/api/v1/vagas/{vaga_id}/chat"
+
+    # Cartão aparece, mas sem chat; nenhuma rota da conversa responde, para nenhum dos lados.
+    cartao = http.get("/api/v1/vagas/minhas-selecoes", headers=fh).json()
+    assert [c["id"] for c in cartao] == [vaga_id] and cartao[0]["chat_liberado"] is False
+    for headers in (fh, loja["headers"]):
+        assert http.get(chat, headers=headers).status_code == 403
+        r = http.post(chat, json={"mensagem": "oi"}, headers=headers)
+        assert r.status_code == 403 and "confirma a diária" in r.json()["detail"]
+        assert http.post(f"{chat}/marcar-lidas", headers=headers).status_code == 403
+    assert _contar(models.MensagemVaga) == 0
+    assert _extrato(http, fh)["saldo"] == 3.0  # nada consumido ainda
+
+    # Confirmou: chat liberado dos dois lados, notificações como sempre; R$ 3,00 consumidos na confirmação.
+    assert _confirmar(http, vaga_id, fh).status_code == 200
+    assert http.get("/api/v1/vagas/minhas-selecoes", headers=fh).json()[0]["chat_liberado"] is True
+    assert http.post(chat, json={"mensagem": "Chego às 9h"}, headers=fh).status_code == 201
+    assert http.post(chat, json={"mensagem": "Combinado"}, headers=loja["headers"]).status_code == 201
+    assert len(http.get(chat, headers=fh).json()["mensagens"]) == 2
+    assert len(_notificacoes(loja["dono_id"], "vaga_chat")) == 1
     assert _extrato(http, fh)["saldo"] == 0.0

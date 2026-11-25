@@ -258,7 +258,8 @@ export default function AnunciarVagas({ API_URL, token, notify, onVerPerfil, onA
             const aberta = vaga.status === 'disponivel';
             const aguardando = vaga.status === 'aguardando_desbloqueio';
             const aguardandoConfirmacao = vaga.status === 'aguardando_confirmacao';
-            const temChat = aguardando || aguardandoConfirmacao || vaga.status === 'ocupada_por_barbeiro';
+            // Chat só depois que o freelancer confirma a diária (o backend recusa antes disso).
+            const temChat = aguardando || vaga.status === 'ocupada_por_barbeiro';
             // Diária com freelancer selecionado (antes ou depois de confirmar, ou já na barbearia).
             const comSelecao = vaga.tipo_servico === 'vaga_diaria'
               && (aguardandoConfirmacao || aguardando || vaga.status === 'ocupada_por_barbeiro');

@@ -105,8 +105,9 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
         const pendente = vaga.status === 'aguardando_confirmacao';
         const aguardandoChegada = vaga.status === 'aguardando_desbloqueio';
         const podeDesistir = aguardandoChegada && vaga.tipo_servico === 'vaga_diaria';
+        const chatLiberado = vaga.chat_liberado ?? !pendente;
         let explicacao = 'Cadeira liberada.';
-        if (pendente) explicacao = 'Você foi selecionado para esta diária. Confirme se puder comparecer.';
+        if (pendente) explicacao = 'Você foi selecionado para esta diária. Confirme se puder comparecer. O chat com a barbearia é liberado depois da confirmação.';
         else if (aguardandoChegada && vaga.cadeira_bloqueada) explicacao = 'Diária confirmada. A barbearia libera a cadeira quando você chegar.';
         else if (aguardandoChegada) explicacao = 'Diária confirmada. Ao chegar, marque-se como PRESENTE nesta barbearia.';
         return (
@@ -122,6 +123,8 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
                 )}
                 <p className="text-xs text-zinc-400">{explicacao}</p>
               </div>
+              {/* Chat só depois de CONFIRMAR a diária (o backend também recusa antes disso). */}
+              {chatLiberado && (
               <button
                 type="button"
                 onClick={() => setChatVaga({ id: vaga.id, titulo: vaga.barbearia_nome })}
@@ -134,6 +137,7 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
                   </span>
                 )}
               </button>
+              )}
             </div>
 
             {pendente && (
