@@ -17,6 +17,12 @@ candidatura e continua no saldo. Só é CONSUMIDO quando o dono escolhe o freela
 Dono cancelou depois de escolher: devolvido ao saldo (devolver_no_cancelamento). Tudo fica no
 histórico MovimentacaoCreditoCandidatura, com chave única por evento (idempotência).
 
+Um pagamento, várias candidaturas (2026-11-25): com crédito no saldo (livre ou preso a outra
+candidatura) o freelancer se candidata a quantas vagas quiser sem novo Pix. O crédito só é
+consumido ao CONFIRMAR uma diária (consumir_na_confirmacao); se ele já foi usado em outra
+confirmação, a nova confirmação pede outro Pix de R$ 3,00 (mesma finalidade, referência
+"confirmacao"). Dono cancelou depois da confirmação: devolvido uma vez. Desistência: não volta.
+
 Liga/desliga: TAXA_CANDIDATURA_VAGA_ATIVA=1 no ambiente (e o Pix do Mercado Pago configurado).
 Desligada, a candidatura funciona exatamente como antes.
 
@@ -53,6 +59,11 @@ MOV_VINCULADO = "CREDITO_VINCULADO"
 MOV_LIBERADO = "CREDITO_LIBERADO"
 MOV_CONSUMIDO = "CREDITO_CONSUMIDO"
 MOV_DEVOLVIDO = "CREDITO_DEVOLVIDO"
+
+MENSAGEM_PAGAMENTO_CONFIRMACAO = (
+    "Seu crédito de R$ 3,00 já foi usado em outra diária confirmada. Para confirmar esta diária, "
+    "pague a taxa de R$ 3,00 via Pix."
+)
 
 MENSAGEM_PAGAMENTO_NECESSARIO = (
     "Para se candidatar a esta vaga de diária, pague a taxa de candidatura de R$ 3,00 via Pix. "
@@ -144,6 +155,34 @@ def credito_disponivel(db: Session, freelancer_id: int, travar: bool = False) ->
     if travar:
         q = q.with_for_update()
     return q.first()
+
+
+def tem_credito_no_saldo(db: Session, freelancer_id: int) -> bool:
+    """Algum crédito ainda não consumido (livre ou preso a candidatura): candidata-se sem novo Pix."""
+    return db.query(models.CandidaturaPaga.id).filter(
+        models.CandidaturaPaga.freelancer_id == freelancer_id,
+        models.CandidaturaPaga.status.in_(STATUS_NO_SALDO),
+    ).first() is not None
+
+
+def confirmacao_exige_credito(db: Session, usuario: models.Usuario, vaga: models.CadeiraAcionada) -> bool:
+    """
+    Confirmar esta diária consome um crédito? Só com a taxa ligada, em vaga de diária, e quando a
+    candidatura foi feita fora dos 30 dias grátis (quem se candidatou no período grátis confirma
+    sem pagar, como sempre foi).
+    """
+    from app.vagas import TIPO_VAGA_DIARIA
+    from app.vagas_selecao import candidatura_de
+
+    if not taxa_ativa() or vaga.tipo_servico != TIPO_VAGA_DIARIA:
+        return False
+    fim = fim_gratuidade(usuario)
+    if fim is None:
+        return False
+    candidatura = candidatura_de(db, vaga.id, usuario.id)
+    if candidatura is not None and candidatura.criado_em is not None:
+        return candidatura.criado_em >= fim
+    return not em_gratuidade(usuario)
 
 
 # ============================================================
@@ -267,6 +306,50 @@ def consumir_na_escolha(db: Session, freelancer_id: int, vaga_id: int) -> Option
                 f"Proprietário escolheu você na vaga #{vaga_id}: crédito consumido (-{_moeda(float(credito.valor))})",
                 valor=-float(credito.valor), vaga_id=vaga_id, candidatura_id=candidatura_id)
     logger.info("[candidatura_vaga] crédito %s consumido na vaga %s (freelancer %s)", credito.id, vaga_id, freelancer_id)
+    return credito
+
+
+def consumir_na_confirmacao(db: Session, usuario: models.Usuario, vaga: models.CadeiraAcionada) -> Optional[models.CandidaturaPaga]:
+    """
+    Freelancer CONFIRMOU a diária: consome UM crédito (-R$ 3,00), uma única vez por vaga.
+    Ordem: o crédito preso a esta vaga; um crédito livre; um crédito preso a outra candidatura
+    (um pagamento vale para várias candidaturas, mas só para uma confirmação). Sem crédito e
+    com cobrança devida: 402 (a rota não faz commit, então a confirmação não acontece).
+    Não faz commit.
+    """
+    from app.vagas_selecao import candidatura_de
+
+    if credito_da_vaga(db, usuario.id, vaga.id, travar=True) is not None:
+        return consumir_na_escolha(db, usuario.id, vaga.id)
+    if not confirmacao_exige_credito(db, usuario, vaga):
+        return None
+
+    credito = credito_disponivel(db, usuario.id, travar=True)
+    origem = "livre"
+    if credito is None:
+        credito = db.query(models.CandidaturaPaga).filter(
+            models.CandidaturaPaga.freelancer_id == usuario.id,
+            models.CandidaturaPaga.status.in_((VINCULADO, CONCLUIDA)),
+        ).order_by(models.CandidaturaPaga.id).with_for_update().first()
+        if credito is not None:
+            origem = f"da candidatura da vaga #{credito.vaga_utilizada_id}"
+    if credito is None:
+        raise HTTPException(status_code=402, detail=MENSAGEM_PAGAMENTO_CONFIRMACAO)
+
+    if credito.status == CONCLUIDA:
+        _registrar_geracao(db, credito)
+    candidatura = candidatura_de(db, vaga.id, usuario.id)
+    credito.vaga_utilizada_id = vaga.id  # a devolução (cancelamento do dono) procura por esta vaga
+    credito.candidatura_id = candidatura.id if candidatura is not None else None
+    credito.status = CONSUMIDO
+    credito.consumido_em = datetime.utcnow()
+    db.flush()
+    _movimentar(db, credito, MOV_CONSUMIDO, f"consumo:{credito.id}:{vaga.id}",
+                f"Você confirmou a diária da vaga #{vaga.id}: crédito {origem} consumido "
+                f"(-{_moeda(float(credito.valor))})",
+                valor=-float(credito.valor), vaga_id=vaga.id, candidatura_id=credito.candidatura_id)
+    logger.info("[candidatura_vaga] crédito %s (%s) consumido na confirmação da vaga %s (freelancer %s)",
+                credito.id, origem, vaga.id, usuario.id)
     return credito
 
 
@@ -423,6 +506,9 @@ def preparar(db: Session, usuario: models.Usuario, dados: dict):
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="Vaga inválida")
 
+    if dados.get("confirmacao"):
+        return _preparar_confirmacao(db, usuario, vaga_id)
+
     # Mesmas regras da candidatura: não se cobra de quem não poderia se candidatar.
     vaga, barbearia, _ = validar_candidatura(db, usuario, vaga_id)
     if candidatura_existente(db, vaga.id, usuario.id):
@@ -430,10 +516,10 @@ def preparar(db: Session, usuario: models.Usuario, dados: dict):
     if not exige_pagamento(db, usuario, vaga):
         raise HTTPException(status_code=400, detail="Esta candidatura não tem taxa. Toque em Candidatar-se.")
     reconciliar(db, usuario.id)  # crédito de vaga encerrada volta a ficar livre antes de cobrar
-    if credito_disponivel(db, usuario.id):
+    if tem_credito_no_saldo(db, usuario.id):
         raise HTTPException(
             status_code=409,
-            detail="Você já tem uma candidatura paga guardada como crédito. Toque em Candidatar-se para usá-la.",
+            detail="Você já tem crédito de candidatura no saldo. Toque em Candidatar-se para usá-lo.",
         )
 
     return Preparo(
@@ -441,6 +527,30 @@ def preparar(db: Session, usuario: models.Usuario, dados: dict):
         descricao=f"BarberMove - candidatura à vaga de diária - {barbearia.nome or 'Barbearia'}",
         referencia={"vaga_id": vaga.id, "barbearia_id": barbearia.id},
         chave_referencia=f"candidatura:{vaga.id}:{usuario.id}",
+    )
+
+
+def _preparar_confirmacao(db: Session, usuario: models.Usuario, vaga_id: int):
+    """Pix de R$ 3,00 para CONFIRMAR uma diária quando o crédito já foi usado em outra confirmação."""
+    from app.cobrancas.efeitos import Preparo
+    from app.vagas import STATUS_AGUARDANDO_CONFIRMACAO
+
+    vaga = db.query(models.CadeiraAcionada).filter(models.CadeiraAcionada.id == vaga_id).first()
+    if not vaga or vaga.barbeiro_id != usuario.id:
+        raise HTTPException(status_code=404, detail="Vaga não encontrada")
+    if vaga.status != STATUS_AGUARDANDO_CONFIRMACAO:
+        raise HTTPException(status_code=409, detail="Esta diária não está aguardando a sua confirmação.")
+    if credito_da_vaga(db, usuario.id, vaga.id) is not None or not confirmacao_exige_credito(db, usuario, vaga):
+        raise HTTPException(status_code=400, detail="Esta confirmação não tem taxa. Toque em CONFIRMAR DIÁRIA.")
+    reconciliar(db, usuario.id)
+    if tem_credito_no_saldo(db, usuario.id):
+        raise HTTPException(status_code=409, detail="Você já tem crédito no saldo. Toque em CONFIRMAR DIÁRIA.")
+    barbearia = db.query(models.Barbearia).filter(models.Barbearia.id == vaga.barbearia_id).first()
+    return Preparo(
+        valor=VALOR_CANDIDATURA,
+        descricao=f"BarberMove - confirmação de diária - {(barbearia.nome if barbearia else None) or 'Barbearia'}",
+        referencia={"vaga_id": vaga.id, "barbearia_id": vaga.barbearia_id, "confirmacao": True},
+        chave_referencia=f"confirmacao:{vaga.id}:{usuario.id}",
     )
 
 
@@ -481,6 +591,22 @@ def aplicar(db: Session, cobranca: models.Cobranca, ref: dict) -> Optional[str]:
 
     freelancer = db.query(models.Usuario).filter(models.Usuario.id == cobranca.usuario_id).first()
     vaga = db.query(models.CadeiraAcionada).filter(models.CadeiraAcionada.id == vaga_id).first()
+    if ref.get("confirmacao"):
+        # Pix da confirmação: o crédito fica livre no saldo e é consumido quando a diária é
+        # confirmada (o app confirma sozinho assim que vê o pagamento aprovado).
+        registro.observacao = "Pagamento para confirmar diária"
+        if freelancer:
+            db.add(models.Notificacao(
+                usuario_id=freelancer.id,
+                titulo="Pagamento confirmado ✅",
+                mensagem=("Seu crédito de R$ 3,00 está disponível. Se a diária ainda não aparecer como "
+                          "confirmada, toque em CONFIRMAR DIÁRIA."),
+                tipo="vaga_credito_candidatura",
+                referencia_id=vaga_id or None,
+            ))
+        logger.info("[candidatura_vaga] %s: crédito para confirmar a vaga %s (freelancer %s)",
+                    cobranca.identificador, vaga_id, cobranca.usuario_id)
+        return None
     barbearia = (
         db.query(models.Barbearia).filter(models.Barbearia.id == vaga.barbearia_id).first() if vaga else None
     )

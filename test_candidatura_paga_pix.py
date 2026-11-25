@@ -181,22 +181,23 @@ def test_fluxo_completo_candidatar_pagar_webhook_libera(ambiente):
     assert origens[0] == "criada" and "liberada" in origens
 
 
-def test_pagamento_libera_uma_unica_candidatura(ambiente):
-    """O mesmo Pix não serve para outra vaga: a segunda vaga exige um Pix novo."""
+def test_um_pagamento_vale_para_varias_candidaturas(ambiente):
+    """Regra de 25/11: o mesmo Pix serve para outras vagas enquanto nenhuma diária for confirmada."""
     http, mp = ambiente
     loja, (v1, v2) = _cenario(http, vagas=2)
     fid, fh = _freelancer("free@t.com")
 
-    cob = http.post(f"{PIX}/pix/candidatura-vaga", json={"vaga_id": v1}, headers=fh).json()
+    http.post(f"{PIX}/pix/candidatura-vaga", json={"vaga_id": v1}, headers=fh).json()
     pid = "700001"
     mp.pagar(pid)
     _webhook(http, pid)
     assert len(_candidatos(http, loja, v1)) == 1
 
-    assert http.post(f"{BASE}/{v2}/candidatar-se", headers=fh).status_code == 402
-    assert _candidatos(http, loja, v2) == []
-    cob2 = http.post(f"{PIX}/pix/candidatura-vaga", json={"vaga_id": v2}, headers=fh).json()
-    assert cob2["identificador"] != cob["identificador"]
+    assert http.post(f"{BASE}/{v2}/candidatar-se", headers=fh).status_code == 200
+    assert len(_candidatos(http, loja, v2)) == 1
+    # Com crédito no saldo não gera Pix novo.
+    assert http.post(f"{PIX}/pix/candidatura-vaga", json={"vaga_id": v2}, headers=fh).status_code == 409
+    assert _contar(models.Cobranca) == 1
 
 
 def test_vaga_fechou_antes_da_confirmacao_vira_credito_sem_cobrar_de_novo(ambiente):

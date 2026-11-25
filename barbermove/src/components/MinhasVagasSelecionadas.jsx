@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { MessageCircle, XCircle } from 'lucide-react';
 import ChatVaga from './ChatVaga';
 import JanelaConfirmacao from './JanelaConfirmacao';
+import PagamentoPix from './PagamentoPix';
+import { criarPixCandidaturaVaga } from '../utils/cobrancasPix';
 import {
   aoReceberMensagemVaga,
   buscarMinhasSelecoes,
@@ -29,6 +31,8 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
   const [desistencia, setDesistencia] = useState(null); // { vaga, motivo }
   // "Recusar vaga": { vaga, etapa: 'motivo' | 'confirmar', motivo, detalhe }
   const [recusa, setRecusa] = useState(null);
+  // Confirmar diária sem crédito (já usado em outra confirmação): Pix de R$ 3,00 dentro do cartão.
+  const [pixConfirmacao, setPixConfirmacao] = useState(null); // { vagaId, cobranca, carregando, erro }
 
   const avisar = (texto, tipo) => (notify ? notify(texto, tipo) : null);
 
@@ -65,11 +69,35 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
     }
   };
 
-  const confirmar = (vaga) => executar(
-    `confirmar-${vaga.id}`,
-    () => confirmarDiaria(API_URL, token, vaga.id),
-    'Diária confirmada! O proprietário foi avisado.',
-  );
+  const gerarPixConfirmacao = async (vagaId) => {
+    setPixConfirmacao({ vagaId, cobranca: null, carregando: true, erro: null });
+    try {
+      const cobranca = await criarPixCandidaturaVaga(API_URL, token, vagaId, true);
+      setPixConfirmacao({ vagaId, cobranca, carregando: false, erro: null });
+    } catch (err) {
+      setPixConfirmacao({ vagaId, cobranca: null, carregando: false, erro: err?.message || 'Não foi possível gerar o Pix agora.' });
+    }
+  };
+
+  const confirmar = async (vaga) => {
+    setAcao(`confirmar-${vaga.id}`);
+    try {
+      await confirmarDiaria(API_URL, token, vaga.id);
+      setPixConfirmacao((atual) => (atual?.vagaId === vaga.id ? null : atual));
+      avisar('Diária confirmada! O proprietário foi avisado.', 'success');
+    } catch (err) {
+      if (err?.status === 402) {
+        // Crédito já usado em outra diária: paga R$ 3,00 e a confirmação sai em seguida.
+        avisar(err.message, 'info');
+        await gerarPixConfirmacao(vaga.id);
+      } else {
+        avisar(err?.message || 'Não foi possível concluir agora. Tente novamente.', 'error');
+      }
+    } finally {
+      setAcao(null);
+      carregar();
+    }
+  };
 
   const motivoRecusaValido = (r) => !!r?.motivo && (r.motivo !== 'outro' || r.detalhe.trim().length > 0);
   const textoMotivoRecusa = (r) => {
@@ -161,6 +189,41 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
                 >
                   <XCircle size={14} /> Recusar vaga
                 </button>
+              </div>
+            )}
+
+            {pendente && pixConfirmacao?.vagaId === vaga.id && (
+              <div className="space-y-2" data-testid="pix-confirmacao">
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2">
+                  <p className="text-[11px] font-black uppercase tracking-wide text-amber-300">Taxa para confirmar: R$ 3,00</p>
+                  <p className="text-[11px] text-amber-50/90">
+                    Seu crédito já foi usado em outra diária confirmada. Assim que o pagamento for aprovado, esta diária é confirmada.
+                  </p>
+                </div>
+                {pixConfirmacao.carregando && <p className="text-xs text-zinc-300">Gerando o Pix...</p>}
+                {pixConfirmacao.erro && (
+                  <div className="flex items-center gap-2">
+                    <p className="flex-1 text-xs text-red-300">{pixConfirmacao.erro}</p>
+                    <button type="button" onClick={() => gerarPixConfirmacao(vaga.id)} className="rounded-lg bg-zinc-800 px-3 py-2 text-xs font-bold text-white">
+                      Tentar de novo
+                    </button>
+                  </div>
+                )}
+                {pixConfirmacao.cobranca && (
+                  <PagamentoPix
+                    key={pixConfirmacao.cobranca.identificador}
+                    token={token}
+                    API_URL={API_URL}
+                    cobranca={pixConfirmacao.cobranca}
+                    titulo="Pagamento para confirmar a diária"
+                    notify={notify}
+                    rotuloCopiar="Copiar código Pix"
+                    mensagemConfirmado="✅ Pagamento confirmado. Confirmando a diária..."
+                    onConfirmado={() => confirmar(vaga)}
+                    onGerarNovo={() => gerarPixConfirmacao(vaga.id)}
+                    onFechar={() => setPixConfirmacao(null)}
+                  />
+                )}
               </div>
             )}
 

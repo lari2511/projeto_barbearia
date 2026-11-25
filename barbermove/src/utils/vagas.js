@@ -22,7 +22,9 @@ async function requisitar(apiBase, token, caminho, opcoes = {}) {
   });
   const dados = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(typeof dados?.detail === 'string' ? dados.detail : `Erro ${res.status}`);
+    const erro = new Error(typeof dados?.detail === 'string' ? dados.detail : `Erro ${res.status}`);
+    erro.status = res.status; // 402 = pagamento necessário (ex.: confirmar diária sem crédito)
+    throw erro;
   }
   return dados;
 }

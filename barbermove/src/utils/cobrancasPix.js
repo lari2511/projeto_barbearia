@@ -30,10 +30,11 @@ export const orcarCadeiras = (API_URL, token, cadeirasAtivas) =>
 export const criarPixMensalidade =(API_URL, token) => chamar(API_URL, token, '/pix/mensalidade', { method: 'POST' });
 export const criarPixTaxaFreelancer = (API_URL, token) => chamar(API_URL, token, '/pix/taxa-freelancer', { method: 'POST' });
 // Taxa de candidatura a vaga de diária: o backend valida a vaga e devolve o mesmo Pix em aberto se repetir.
-export const criarPixCandidaturaVaga = (API_URL, token, vagaId) =>
+// confirmacao=true: Pix para CONFIRMAR a diária quando o crédito já foi usado em outra confirmação.
+export const criarPixCandidaturaVaga = (API_URL, token, vagaId, confirmacao = false) =>
   chamar(API_URL, token, '/pix/candidatura-vaga', {
     method: 'POST',
-    body: JSON.stringify({ vaga_id: vagaId }),
+    body: JSON.stringify(confirmacao ? { vaga_id: vagaId, confirmacao: true } : { vaga_id: vagaId }),
   });
 // Saldo e histórico dos créditos de candidatura (só leitura).
 export const obterCreditosCandidatura = (API_URL, token) => chamar(API_URL, token, '/creditos-candidatura');

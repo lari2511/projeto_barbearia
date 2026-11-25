@@ -38,6 +38,7 @@ class CobrancaCadeirasRequest(BaseModel):
 
 class CobrancaCandidaturaVagaRequest(BaseModel):
     vaga_id: int
+    confirmacao: bool = False  # Pix para CONFIRMAR a diária (crédito já usado em outra confirmação)
 
 
 def _criar(db: Session, usuario, finalidade: Finalidade, dados: Optional[dict] = None) -> dict:
@@ -122,7 +123,10 @@ def criar_pix_candidatura_vaga(
     from app.routes_on_demand import _expirar_vagas_vencidas
 
     _expirar_vagas_vencidas(db)  # fora da trava da criação (faz commit)
-    return _criar(db, usuario_atual, Finalidade.CANDIDATURA_VAGA, {"vaga_id": dados.vaga_id})
+    referencia = {"vaga_id": dados.vaga_id}
+    if dados.confirmacao:
+        referencia["confirmacao"] = True
+    return _criar(db, usuario_atual, Finalidade.CANDIDATURA_VAGA, referencia)
 
 
 @router.get("/creditos-candidatura")

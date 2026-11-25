@@ -348,17 +348,17 @@ def test_nao_cancela_selecao_de_outra_barbearia(ambiente):
 def test_cancelamento_nao_interfere_em_outras_candidaturas(ambiente):
     http, mp = ambiente
     loja, (v1, v2), fid, fh = _candidato_pago(http, mp, vagas=2)
-    _pagar_candidatura(http, mp, v2, fh)  # segunda candidatura paga, na outra vaga
+    # Mesmo crédito: a segunda candidatura não paga de novo.
+    assert http.post(f"{BASE}/{v2}/candidatar-se", headers=fh).status_code == 200
     _selecionar(http, loja, v1, fid)
     _confirmar(http, v1, fh)
     assert _cancelar(http, loja, v1).status_code == 200
 
     ext = _assert_consistente(http, fid, fh)
-    vinculados = [c["vaga_id"] for c in ext["creditos_vinculados"]]
-    assert vinculados == [v2]  # a outra candidatura segue vinculada
-    assert _status_candidatura(v2, fid) == "CANDIDATURA_ENVIADA"
+    assert _status_candidatura(v2, fid) == "CANDIDATURA_ENVIADA"  # a outra candidatura segue
     assert _vaga(v2).status == "disponivel"
-    assert ext["saldo"] == 6.0  # 3 devolvidos + 3 da outra candidatura
+    assert ext["saldo"] == 3.0 and ext["livre"] == 3.0  # os 3 devolvidos, livres de novo
+    assert _contar(models.Cobranca) == 1
 
 
 def test_admin_consulta_historico_de_selecoes(ambiente):
@@ -478,7 +478,7 @@ def test_recusar_vaga_so_o_proprio_freelancer_e_sem_duplicar(ambiente):
 def test_recusar_vaga_nao_mexe_em_outras_candidaturas_nem_no_chat(ambiente):
     http, mp = ambiente
     loja, (v1, v2), fid, fh = _candidato_pago(http, mp, vagas=2)
-    _pagar_candidatura(http, mp, v2, fh)
+    assert http.post(f"{BASE}/{v2}/candidatar-se", headers=fh).status_code == 200  # mesmo crédito
     _selecionar(http, loja, v1, fid)
     _selecionar(http, loja, v2, fid)
 
@@ -487,7 +487,7 @@ def test_recusar_vaga_nao_mexe_em_outras_candidaturas_nem_no_chat(ambiente):
     assert _status_candidatura(v2, fid) == SELECIONADO_AGUARDANDO_CONFIRMACAO
     assert _minhas_selecoes(http, fh) == [v2]
     ext = _assert_consistente(http, fid, fh)
-    assert [c["vaga_id"] for c in ext["creditos_vinculados"]] == [v2]
+    assert ext["saldo"] == 3.0  # crédito intacto: recusar não consome
     # Chat da seleção que continua ativa funciona dos dois lados (depois de confirmar).
     assert _confirmar(http, v2, fh).status_code == 200
     chat = f"/api/v1/vagas/{v2}/chat"

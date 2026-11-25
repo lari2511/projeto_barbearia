@@ -54,8 +54,8 @@ export default function CreditosCandidatura({ API_URL, token, versao = 0 }) {
         </button>
       </div>
       <p className="text-[11px] leading-relaxed text-zinc-400">
-        O crédito só é usado quando o proprietário escolhe você. Se ele escolher outro, o crédito continua seu;
-        se cancelar depois de escolher você, o valor volta para o seu saldo.
+        Com crédito no saldo você se candidata a quantas vagas quiser, sem pagar de novo. O crédito é usado
+        quando você confirma uma diária; se o proprietário cancelar depois disso, o valor volta para o seu saldo.
       </p>
       {aberto && (
         <ul className="space-y-1.5 border-t border-sky-500/20 pt-2">

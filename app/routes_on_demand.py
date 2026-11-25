@@ -1718,7 +1718,9 @@ async def candidatar_se_cadeira_acionada(
             # Credito de vaga encerrada volta a ficar livre antes de procurar um.
             candidatura_vaga.reconciliar(db, current_user.id)
             credito = candidatura_vaga.credito_disponivel(db, current_user.id, travar=True)
-            if credito is None:
+            # Um pagamento vale para varias candidaturas: com credito no saldo (mesmo preso a outra
+            # candidatura) nao paga de novo. Sem credito nenhum (ex.: usado numa confirmacao): 402.
+            if credito is None and not candidatura_vaga.tem_credito_no_saldo(db, current_user.id):
                 db.rollback()
                 raise HTTPException(status_code=402, detail=candidatura_vaga.MENSAGEM_PAGAMENTO_NECESSARIO)
 
@@ -2236,8 +2238,13 @@ async def confirmar_diaria(
     sel.marcar(candidatura, sel.CONFIRMADO)
     sel.registrar_evento(db, vaga, current_user.id, sel.EVENTO_CONFIRMADO, STATUS_AGUARDANDO_CONFIRMACAO,
                          STATUS_AGUARDANDO_DESBLOQUEIO, current_user.id, candidatura)
-    # Credito: consumido agora (uma vez); os demais candidatos ficam com o credito livre.
-    candidatura_vaga.consumir_na_escolha(db, current_user.id, vaga.id)
+    # Credito: consumido agora (uma vez). Sem credito e com taxa devida: 402 e nada e gravado.
+    try:
+        candidatura_vaga.consumir_na_confirmacao(db, current_user, vaga)
+    except HTTPException:
+        db.rollback()
+        raise
+    # Os demais candidatos ficam com o credito livre.
     candidatura_vaga.liberar_creditos_da_vaga(
         db, vaga.id, "Proprietário escolheu outro freelancer", exceto_freelancer_id=current_user.id
     )
