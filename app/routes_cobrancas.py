@@ -143,6 +143,38 @@ def creditos_candidatura(
     return candidatura_vaga.extrato(db, usuario_atual.id)
 
 
+@router.get("/gratuidade-candidatura")
+def gratuidade_candidatura(usuario_atual=Depends(get_current_user)):
+    """
+    Freelancer: situação dos 30 dias grátis de candidatura, para o aviso do Home. Só leitura e
+    sempre pelo cálculo oficial (candidatura_vaga.fim_gratuidade/em_gratuidade, horário de SP,
+    contado do cadastro). O app não faz conta de data: só exibe o que vem daqui.
+    """
+    if usuario_atual.tipo != "barbeiro":
+        raise HTTPException(status_code=403, detail="Apenas freelancers têm período gratuito de candidatura")
+    import math
+
+    from app.cobrancas import candidatura_vaga
+    from app.vencimento_cadeiras import agora_utc, para_sp
+
+    agora = agora_utc()
+    fim = candidatura_vaga.fim_gratuidade(usuario_atual)
+    ativa = candidatura_vaga.em_gratuidade(usuario_atual, agora)
+    dias_restantes = None
+    if fim is not None:
+        dias_restantes = max(0, math.ceil((fim - agora).total_seconds() / 86400)) if ativa else 0
+    return {
+        "em_gratuidade": ativa,
+        "dias_gratuitos": candidatura_vaga.DIAS_GRATUITOS,
+        "fim_gratuidade": fim.isoformat() + "Z" if fim else None,
+        # Já formatado no horário de São Paulo (o celular pode estar em outro fuso).
+        "fim_gratuidade_texto": para_sp(fim).strftime("%d/%m/%Y às %H:%M") if fim else None,
+        "dias_restantes": dias_restantes,
+        "ultimos_dias": bool(ativa and dias_restantes is not None and dias_restantes <= 3),
+        "valor_taxa": candidatura_vaga.VALOR_CANDIDATURA,
+    }
+
+
 @router.get("/{identificador}")
 def consultar_cobranca(
     identificador: str,

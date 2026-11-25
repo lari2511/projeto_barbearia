@@ -1,8 +1,29 @@
-﻿import { defineConfig } from 'vite'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+import { readFileSync } from 'node:fs'
+
+// Aviso de atualização (AvisoAtualizacao.jsx): cada build tem um id próprio; versao_importante
+// (atualizacao.json) só sobe quando a mudança merece o aviso "ATUALIZAR AGORA".
+const VERSAO_APP = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+const VERSAO_IMPORTANTE = Number(JSON.parse(readFileSync(new URL('./atualizacao.json', import.meta.url), 'utf-8')).versao_importante) || 0
+
+const versaoAppPlugin = () => ({
+  name: 'barbermove-versao-app',
+  generateBundle() {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'versao-app.json',
+      source: JSON.stringify({ versao: VERSAO_APP, versao_importante: VERSAO_IMPORTANTE, gerado_em: new Date().toISOString() }),
+    })
+  },
+})
 
 export default defineConfig({
+  define: {
+    __VERSAO_APP__: JSON.stringify(VERSAO_APP),
+    __VERSAO_IMPORTANTE__: JSON.stringify(VERSAO_IMPORTANTE),
+  },
   base: './',
   server: {
     port: 5173,
@@ -38,6 +59,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    versaoAppPlugin(),
     // O app nao usa mais service worker (o main.jsx ja desregistra qualquer SW
     // e limpa os caches no load). O SW antigo servia o index.html da SPA pra
     // rotas do backend como /admin -> tela preta. selfDestroying gera um sw.js

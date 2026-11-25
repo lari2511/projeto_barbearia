@@ -20,6 +20,7 @@ import { useBackHandler } from '../utils/useBackHandler';
 import { recusarVagaDireta, textoPercentual } from '../utils/vagas';
 import PagamentoPix from './PagamentoPix';
 import CreditosCandidatura from './CreditosCandidatura';
+import AvisoGratuidade from './AvisoGratuidade';
 import { criarPixCandidaturaVaga } from '../utils/cobrancasPix';
 
 const TIPO_VAGA_DIARIA = 'vaga_diaria'; // app/vagas.py
@@ -1269,6 +1270,9 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
               )}
 
               <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} />
+
+              {/* 30 dias grátis de candidatura (só no Home do freelancer), perto das vagas. */}
+              <AvisoGratuidade API_URL={API_URL} token={token} />
 
               <div className="grid grid-cols-2 gap-3">
                 <button onClick={() => setTab('chamados')} className="rounded-2xl border border-zinc-800 bg-zinc-900 p-4 flex flex-col items-center gap-2 hover:border-orange-500 transition-colors">

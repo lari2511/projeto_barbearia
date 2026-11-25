@@ -4,7 +4,8 @@
 export const TEMPOS_PROFISSAO = ['Menos de 1 ano', '1 ano', '2 anos', '3 anos', '4 anos', '5 anos ou mais']
 // Opções do perfil, para o freelancer atualizar depois do cadastro (schemas.TEMPOS_EXPERIENCIA_PERFIL).
 export const TEMPOS_EXPERIENCIA_PERFIL = ['1 ano', '2 anos', '3 anos', '4 anos ou mais']
-export const MAX_FOTOS_TRABALHOS = 5
+// Exatamente 6 fotos de trabalho no cadastro (o backend exige no mínimo 6: MIN_FOTOS_PORTFOLIO).
+export const MAX_FOTOS_TRABALHOS = 6
 export const IDADE_MINIMA_FREELANCER = 18
 
 // Idade completa na data de hoje a partir de "AAAA-MM-DD" (input type=date). null se inválida.

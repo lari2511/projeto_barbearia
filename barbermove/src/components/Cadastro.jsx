@@ -4,7 +4,7 @@ import { useApp } from '../contexts/AppContext'
 import { Button, Input } from './Common'
 import CamposFreelancer from './CamposFreelancer'
 import CaixasTermos, { todosConfirmados } from './CaixasTermos'
-import { enviarCadastroFreelancer, erroDataNascimentoFreelancer } from '../utils/cadastroFreelancer'
+import { enviarCadastroFreelancer, erroDataNascimentoFreelancer, MAX_FOTOS_TRABALHOS } from '../utils/cadastroFreelancer'
 import { aceitarDocumentos, listarDocumentos } from '../utils/termos'
 
 // Envia breadcrumbs do fluxo de cadastro pro servidor (visivel via `railway logs`),
@@ -136,8 +136,8 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
       setLocalError('Informe quanto tempo de profissão você tem')
       return
     }
-    if (ehFreelancer && fotosTrabalhos.length === 0) {
-      setLocalError('Adicione pelo menos 1 foto dos seus trabalhos')
+    if (ehFreelancer && fotosTrabalhos.length !== MAX_FOTOS_TRABALHOS) {
+      setLocalError(`Envie as ${MAX_FOTOS_TRABALHOS} fotos obrigatórias dos seus trabalhos (${fotosTrabalhos.length}/${MAX_FOTOS_TRABALHOS})`)
       return
     }
 

@@ -37,5 +37,7 @@ export const criarPixCandidaturaVaga = (API_URL, token, vagaId) =>
   });
 // Saldo e histórico dos créditos de candidatura (só leitura).
 export const obterCreditosCandidatura = (API_URL, token) => chamar(API_URL, token, '/creditos-candidatura');
+// 30 dias grátis de candidatura: situação calculada só no backend (aviso do Home do freelancer).
+export const obterGratuidadeCandidatura = (API_URL, token) => chamar(API_URL, token, '/gratuidade-candidatura');
 export const consultarCobranca =(API_URL, token, identificador) =>
   chamar(API_URL, token, `/${encodeURIComponent(identificador)}`);

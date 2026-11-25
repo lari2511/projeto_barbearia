@@ -3,7 +3,7 @@ import { Building2, Hash, LogOut, MapPin, Phone, Store, User } from 'lucide-reac
 import { Button, Input } from './Common'
 import { isValidCNPJ, isValidCPF, maskCNPJ, maskCPF } from '../utils/documentValidation'
 import CamposFreelancer from './CamposFreelancer'
-import { enviarCadastroFreelancer, erroDataNascimentoFreelancer } from '../utils/cadastroFreelancer'
+import { enviarCadastroFreelancer, erroDataNascimentoFreelancer, MAX_FOTOS_TRABALHOS } from '../utils/cadastroFreelancer'
 
 // Dados do perfil pedidos DEPOIS do cadastro rápido (e-mail + senha), já dentro do app.
 // Cliente: nome e telefone (pode pular). Freelancer: nome, tempo de profissão e fotos
@@ -104,7 +104,7 @@ export default function CompletarCadastro({ tipo, token, API_URL, notify, onConc
         if (erroNascimento) return erroNascimento
       }
       if (!form.tempoExperiencia) return 'Informe quanto tempo de profissão você tem'
-      if (!fotosEnviadas && portfolio.length === 0) return 'Adicione pelo menos 1 foto dos seus trabalhos'
+      if (!fotosEnviadas && portfolio.length !== MAX_FOTOS_TRABALHOS) return `Envie as ${MAX_FOTOS_TRABALHOS} fotos obrigatórias dos seus trabalhos (${portfolio.length}/${MAX_FOTOS_TRABALHOS})`
       return ''
     }
 

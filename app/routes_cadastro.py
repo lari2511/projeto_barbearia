@@ -27,7 +27,9 @@ from app.termos.regras import exigir_maioridade_freelancer, interpretar_data_nas
 router = APIRouter(prefix="/api/v1", tags=["Cadastro"])
 
 EMAIL_JA_CADASTRADO = "Este e-mail já está cadastrado."
-MIN_FOTOS_PORTFOLIO = 1
+# Fotos de trabalho obrigatórias para o freelancer ir para análise (o front exige exatamente 6;
+# depois de aprovado ele pode adicionar mais pelo portfólio).
+MIN_FOTOS_PORTFOLIO = 6
 
 
 @router.post("/cadastro-rapido/", response_model=schemas.RegistroResponse, dependencies=[Depends(limite_cadastro)])
@@ -131,7 +133,10 @@ def completar_cadastro(
             exigir_maioridade_freelancer(u.data_nascimento)
 
         if _qtd_fotos(db, u) < MIN_FOTOS_PORTFOLIO:
-            raise HTTPException(status_code=400, detail="Adicione pelo menos 1 foto dos seus trabalhos")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Envie as {MIN_FOTOS_PORTFOLIO} fotos obrigatórias dos seus trabalhos para análise do seu perfil.",
+            )
 
     u.nome = dados.nome
     if telefone:

@@ -3,7 +3,7 @@ import { Calendar, Camera, Upload, X } from 'lucide-react'
 import { Input } from './Common'
 import { IDADE_MINIMA_FREELANCER, MAX_FOTOS_TRABALHOS, TEMPOS_PROFISSAO } from '../utils/cadastroFreelancer'
 
-// "Há quanto tempo você trabalha como barbeiro(a)?" +"Adicione até 5 fotos dos seus trabalhos".
+// "Há quanto tempo você trabalha como barbeiro(a)?" + as 6 fotos obrigatórias dos trabalhos.
 // fotos = [{ file, preview }]
 // Data de nascimento (AAAA-MM-DD) só aparece quando onNascimentoChange é passado.
 export default function CamposFreelancer({ tempo, onTempoChange, fotos, onFotosChange, onErro, mostrarFotos = true, nascimento, onNascimentoChange }) {
@@ -59,8 +59,11 @@ export default function CamposFreelancer({ tempo, onTempoChange, fotos, onFotosC
         <div className="mb-2 rounded-2xl border border-zinc-800 bg-black/30 p-3 space-y-3">
           <div className="flex items-center gap-2">
             <Camera size={18} className="text-orange-400" />
-            <h3 className="text-sm font-bold">Adicione até {MAX_FOTOS_TRABALHOS} fotos dos seus trabalhos</h3>
+            <h3 className="text-sm font-bold">Envie {MAX_FOTOS_TRABALHOS} fotos obrigatórias dos seus trabalhos para análise do seu perfil.</h3>
           </div>
+          <p className="text-xs text-zinc-400">
+            Mostre a qualidade dos seus serviços, incluindo cortes, barbas, acabamentos e finalizações. As imagens serão utilizadas pela equipe BarberMove para avaliar seu perfil profissional e decidir sobre a aprovação do cadastro.
+          </p>
           <div className="grid grid-cols-3 gap-2">
             {fotos.map((foto, index) => (
               <div key={foto.preview} className="relative aspect-square">
@@ -82,7 +85,9 @@ export default function CamposFreelancer({ tempo, onTempoChange, fotos, onFotosC
               </label>
             )}
           </div>
-          <p className="text-xs text-zinc-500 text-center">{fotos.length}/{MAX_FOTOS_TRABALHOS} fotos</p>
+          <p className={`text-xs text-center font-semibold ${fotos.length === MAX_FOTOS_TRABALHOS ? 'text-emerald-400' : 'text-zinc-400'}`}>
+            {fotos.length}/{MAX_FOTOS_TRABALHOS} fotos{fotos.length < MAX_FOTOS_TRABALHOS ? ` · faltam ${MAX_FOTOS_TRABALHOS - fotos.length}` : ' · pronto'}
+          </p>
         </div>
       )}
     </>

@@ -459,9 +459,18 @@ def pagina_site_institucional(pagina: str):
     return FileResponse(str(caminho), media_type=media_type, headers=_INDEX_NO_CACHE_HEADERS)
 
 
+def _tipo_arquivo_sem_cache(filename: str) -> str:
+    if filename.endswith(".js"):
+        return "text/javascript"
+    if filename.endswith(".json"):
+        return "application/json"  # versao-app.json: o app consulta para saber se há atualização
+    return "application/manifest+json"
+
+
 @app.get("/sw.js")
 @app.get("/registerSW.js")
 @app.get("/manifest.webmanifest")
+@app.get("/versao-app.json")
 def read_pwa_no_cache_file(request: Request):
     # Mesma logica do index.html: esses arquivos tem nome fixo entre builds
     # (diferente dos assets com hash), entao um Cache-Control ausente deixa o
@@ -471,11 +480,11 @@ def read_pwa_no_cache_file(request: Request):
     try:
         file_path = spa_dir / filename
         if file_path.exists():
-            media_type = "text/javascript" if filename.endswith(".js") else "application/manifest+json"
+            media_type = _tipo_arquivo_sem_cache(filename)
             return FileResponse(str(file_path), media_type=media_type, headers=_INDEX_NO_CACHE_HEADERS)
         alt = pathlib.Path.cwd() / "app" / "static" / filename
         if alt.exists():
-            media_type = "text/javascript" if filename.endswith(".js") else "application/manifest+json"
+            media_type = _tipo_arquivo_sem_cache(filename)
             return FileResponse(str(alt), media_type=media_type, headers=_INDEX_NO_CACHE_HEADERS)
     except Exception:
         pass
