@@ -177,7 +177,7 @@ def test_cliente_cadastro_e_aceite(cliente_http, publicados):
     for a in regs:
         assert antes - timedelta(seconds=1) <= a.registrado_em <= datetime.utcnow() + timedelta(seconds=1)
         assert a.conteudo_sha256 == docs.buscar(a.documento_codigo, a.versao).sha256
-        assert a.confirmacao.startswith("Li e")
+        assert a.confirmacao in ("Li e aceito os Termos de Uso.", "Declaro que estou ciente da Política de Privacidade.")
     db.close()
 
     hist = cliente_http.get("/api/v1/termos/historico", headers=auth(token)).json()["decisoes"]
@@ -406,3 +406,11 @@ def test_regras_financeiras_preservadas():
     assert (split["comissao_plataforma"], split["valor_freelancer"], split["valor_dono"]) == (10.0, 40.0, 50.0)
     assert calcular_precos_por_posicao(0, 6) == [47.9, 37.9, 30.9, 23.9, 19.9, 17.9]
     assert calcular_precos_por_posicao(5, 2) == [17.9, 17.9]
+
+
+def test_frases_de_aceite_do_cadastro():
+    """Caixas do cadastro: frases pedidas (a versão aceita fica registrada à parte)."""
+    for v in docs.VERSOES:
+        esperado = ("Declaro que estou ciente da Política de Privacidade." if v.tipo == docs.POLITICA_PRIVACIDADE
+                    else "Li e aceito os Termos de Uso.")
+        assert v.confirmacao == esperado

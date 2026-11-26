@@ -55,9 +55,10 @@ class VersaoDocumento:
 
     @property
     def confirmacao(self) -> str:
+        # Frases pedidas para o cadastro; a versão aceita fica registrada à parte no aceite.
         if self.tipo == POLITICA_PRIVACIDADE:
-            return f"Li e estou ciente da {self.titulo} (versão {self.versao})"
-        return f"Li e aceito os {self.titulo} (versão {self.versao})"
+            return "Declaro que estou ciente da Política de Privacidade."
+        return "Li e aceito os Termos de Uso."
 
     @property
     def conteudo(self) -> str:

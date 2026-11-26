@@ -9,6 +9,7 @@ import { formatarEndereco } from '../utils/address';
 import { useBackHandler } from '../utils/useBackHandler';
 import BotaoVoltar from './BotaoVoltar';
 import ChatSuporte from './ChatSuporte';
+import DocumentosLegaisPerfil from './DocumentosLegaisPerfil';
 import ExcluirConta from './ExcluirConta';
 import { useSuporteNaoLidas } from '../utils/suporte';
 import { TEMPOS_EXPERIENCIA_PERFIL } from '../utils/cadastroFreelancer';
@@ -1700,6 +1701,8 @@ export function TelaPerfilUsuario({
         </button>
       )}
       {chatSuporteAberto && <ChatSuporte token={token} apiBase={apiBase} onFechar={fecharChatSuporte} />}
+      {/* Termos de Uso e Política de Privacidade: só aparece com documento publicado. */}
+      {!editMode && <DocumentosLegaisPerfil API_URL={apiBase} tipoUsuario={perfilTipo} />}
 
       {perfilTipo === 'barbeiro' && (
         <AppCard>
