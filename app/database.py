@@ -225,4 +225,17 @@ def _init_db_tabelas():
                 ))
                 print("[migracao] Coluna cadeiras_acionadas_candidaturas.status_atualizado_em criada")
 
+    # Histórico de conexões do ADM: confirmações reais anteriores à tabela (idempotente).
+    try:
+        from .conexoes_diaria import preencher_historico
+        db = SessionLocal()
+        try:
+            criadas = preencher_historico(db)
+            if criadas:
+                print(f"[migracao] {criadas} conexao(oes) de diaria preenchidas a partir do historico")
+        finally:
+            db.close()
+    except Exception as exc:  # não impede o app de subir
+        print(f"[migracao] Falha ao preencher conexoes_diaria: {exc}")
+
     print("--- Banco de dados inicializado com sucesso ---")

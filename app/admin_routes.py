@@ -139,6 +139,57 @@ def eventos_selecao_vagas(
     return resposta
 
 
+@router.get("/api/conexoes")
+def historico_conexoes(
+    barbearia: Optional[str] = None,
+    freelancer: Optional[str] = None,
+    de: Optional[str] = None,
+    ate: Optional[str] = None,
+    status: Optional[str] = None,
+    limite: int = 300,
+    db: Session = Depends(get_db),
+    admin = Depends(verificar_admin)
+):
+    """
+    Histórico de conexões (diárias confirmadas pelo freelancer). Só leitura.
+    Filtros: nome da barbearia, nome do freelancer, período da CONFIRMAÇÃO (de/ate = AAAA-MM-DD,
+    dias de Brasília) e status. Devolve também a contagem por status do mesmo filtro.
+    """
+    from datetime import date, datetime as _dt, time as _time, timedelta
+    from app.models import ConexaoDiaria
+    from app import conexoes_diaria as cx
+    from app.pagamento_diario import TZ_SP, _utc_naive
+
+    def _dia(texto, nome):
+        try:
+            return date.fromisoformat(texto)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail=f"Data inválida em '{nome}' (use AAAA-MM-DD)")
+
+    q = db.query(ConexaoDiaria)
+    if barbearia and barbearia.strip():
+        q = q.filter(ConexaoDiaria.barbearia_nome.ilike(f"%{barbearia.strip()}%"))
+    if freelancer and freelancer.strip():
+        q = q.filter(ConexaoDiaria.freelancer_nome.ilike(f"%{freelancer.strip()}%"))
+    if de:
+        inicio = _utc_naive(_dt.combine(_dia(de, "de"), _time.min, tzinfo=TZ_SP))
+        q = q.filter(ConexaoDiaria.confirmada_em >= inicio)
+    if ate:
+        fim = _utc_naive(_dt.combine(_dia(ate, "ate") + timedelta(days=1), _time.min, tzinfo=TZ_SP))
+        q = q.filter(ConexaoDiaria.confirmada_em < fim)
+
+    contagem = {s: 0 for s in cx.STATUS_CONEXAO}
+    for s, n in q.with_entities(ConexaoDiaria.status, func.count(ConexaoDiaria.id)).group_by(ConexaoDiaria.status).all():
+        contagem[s] = n
+
+    if status:
+        if status not in cx.STATUS_CONEXAO:
+            raise HTTPException(status_code=400, detail="Status inválido")
+        q = q.filter(ConexaoDiaria.status == status)
+    itens = q.order_by(ConexaoDiaria.confirmada_em.desc(), ConexaoDiaria.id.desc()).limit(max(1, min(limite, 1000))).all()
+    return {"itens": [cx.serializar(c) for c in itens], "contagem": contagem}
+
+
 @router.get("/api/pendentes")
 def listar_pendentes(
     db: Session = Depends(get_db),
@@ -1180,6 +1231,7 @@ _DASHBOARD_HTML = r"""
                         ${linha('🏪', 'PROPRIETÁRIOS', '', "ir('proprietarios')", '', true)}
                         ${linha('👥', 'CLIENTES', '', "ir('clientes')", '', true)}
                         ${linha('💰', 'PAGAMENTOS DE FREELANCERS', '', "ir('pagamentos')", '', true)}
+                        ${linha('🤝', 'HISTÓRICO DE CONEXÕES', 'Diárias confirmadas entre proprietários e freelancers', "ir('conexoes')", '', true)}
                         <div id="linhaAtendimento"></div>
                     </div>`;
                 // A linha só aparece para quem o backend reconhece como ADM.
@@ -1695,6 +1747,116 @@ _DASHBOARD_HTML = r"""
                             </div>`;
                     }).join('');
                 } catch (err) { box.innerHTML = erroHtml(err); }
+            };
+
+            // ---------------------------------------------------------------
+            // Histórico de conexões (diárias confirmadas): /api/conexoes. Só leitura.
+            // Atualiza sozinho a cada 5 s (mesmo ciclo do atendimento) sem apagar os filtros.
+            // ---------------------------------------------------------------
+            const STATUS_CONEXAO = {
+                CONFIRMADA: ['Diária confirmada', '#22c55e'],
+                CANCELADA_PELO_PROPRIETARIO: ['Cancelada pelo proprietário', '#ef4444'],
+                CANCELADA_PELO_FREELANCER: ['Cancelada pelo freelancer', '#f97316'],
+                ENCERRADA_SEM_CHEGADA: ['Encerrada (freelancer indisponível no desbloqueio)', 'var(--cinza)'],
+            };
+            const filtroConexoes = { barbearia: '', freelancer: '', de: '', ate: '', status: '' };
+            let maiorConexaoVista = 0;
+
+            function partesSP(iso) {
+                if (!iso) return ['—', '—'];
+                const s = String(iso);
+                const d = new Date(/Z$|[+-]\d{2}:?\d{2}$/.test(s) ? s : s + 'Z');
+                return [
+                    d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }),
+                    d.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' }),
+                ];
+            }
+
+            let conexoesTimer = null;
+            function filtrarConexoes(campo, valor) {
+                filtroConexoes[campo] = valor;
+                clearTimeout(conexoesTimer);
+                conexoesTimer = setTimeout(() => { if (atualizarAtendimento) atualizarAtendimento().catch(() => {}); }, 300);
+            }
+
+            function limparFiltrosConexoes() {
+                Object.keys(filtroConexoes).forEach(k => { filtroConexoes[k] = ''; });
+                render('conexoes', {});
+            }
+
+            VIEWS.conexoes = async () => {
+                const f = filtroConexoes;
+                app.innerHTML = topo('🤝 HISTÓRICO DE CONEXÕES') + `
+                    <input class="busca" type="search" placeholder="🔎 Nome da barbearia" value="${esc(f.barbearia)}" oninput="filtrarConexoes('barbearia', this.value.trim())">
+                    <input class="busca" type="search" placeholder="🔎 Nome do freelancer" value="${esc(f.freelancer)}" oninput="filtrarConexoes('freelancer', this.value.trim())">
+                    <div class="segmento">
+                        <label style="color:var(--cinza);font-size:12px">Confirmadas de
+                            <input class="busca" type="date" value="${esc(f.de)}" onchange="filtrarConexoes('de', this.value)" style="margin:4px 0 0"></label>
+                        <label style="color:var(--cinza);font-size:12px">até
+                            <input class="busca" type="date" value="${esc(f.ate)}" onchange="filtrarConexoes('ate', this.value)" style="margin:4px 0 0"></label>
+                    </div>
+                    <div class="acoes" id="filtroStatus" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px"></div>
+                    <div class="rows" id="lista"><div class="carregando">Carregando...</div></div>`;
+
+                const carregar = async () => {
+                    const params = new URLSearchParams();
+                    Object.entries(filtroConexoes).forEach(([k, v]) => { if (v) params.set(k, v); });
+                    const dados = await api('/conexoes' + (params.toString() ? '?' + params : ''));
+                    const box = document.getElementById('lista');
+                    if (!box || atualizarAtendimento !== carregar) return;
+
+                    const c = dados.contagem || {};
+                    const total = Object.values(c).reduce((a, b) => a + b, 0);
+                    const botao = (valor, rotulo, n) =>
+                        `<button class="btn ${filtroConexoes.status === valor ? 'btn-laranja' : 'btn-neutro'}" onclick="filtroConexoes.status='${valor}'; atualizarAtendimento && atualizarAtendimento()">${rotulo} (${n || 0})</button>`;
+                    document.getElementById('filtroStatus').innerHTML =
+                        botao('', 'TODAS', total) +
+                        Object.entries(STATUS_CONEXAO).map(([k, [r]]) => botao(k, r.toUpperCase().replace(/ \(.*\)/, ''), c[k])).join('');
+
+                    const lista = dados.itens || [];
+                    document.getElementById('tituloSub').textContent = `${lista.length} conex${lista.length === 1 ? 'ão' : 'ões'}`;
+                    if (!lista.length) {
+                        box.innerHTML = '<div class="vazio">Nenhuma conexão encontrada.</div>';
+                        return;
+                    }
+                    const novaDesde = maiorConexaoVista;
+                    maiorConexaoVista = Math.max(maiorConexaoVista, ...lista.map(x => x.id));
+                    box.innerHTML = lista.map(x => {
+                        const [rotulo, cor] = STATUS_CONEXAO[x.status] || [x.status, 'var(--cinza)'];
+                        const [dataConf, horaConf] = partesSP(x.confirmada_em);
+                        const nova = novaDesde && x.id > novaDesde;
+                        const vaga = `Vaga #${x.vaga_id}` + (x.cadeira_numero ? ` · Cadeira ${x.cadeira_numero}` : '')
+                            + (x.dia_diaria ? ` · diária de ${dataBR(x.dia_diaria)}` : '');
+                        let fim = '';
+                        if (x.cancelada_em) {
+                            const [d, h] = partesSP(x.cancelada_em);
+                            fim = `<p>⛔ ${x.status === 'ENCERRADA_SEM_CHEGADA' ? 'Encerrada' : 'Cancelada'} em ${d} às ${h}</p>`
+                                + (x.motivo_cancelamento ? `<p>📝 Motivo: ${esc(x.motivo_cancelamento)}</p>` : '');
+                        }
+                        const chegada = x.chegada_em ? (() => { const [d, h] = partesSP(x.chegada_em); return `<p>📍 Freelancer chegou em ${d} às ${h}</p>`; })() : '';
+                        return `
+                            <div class="item" style="${nova ? 'border-color:var(--laranja)' : ''}">
+                                <h3>${nova ? '🆕 ' : ''}${esc(x.barbearia_nome || ('Barbearia #' + x.barbearia_id))}</h3>
+                                <p style="color:${cor};font-weight:800">STATUS: ${rotulo}</p>
+                                <p>🏪 Proprietário: <b style="color:#fff">${esc(x.proprietario_nome || '—')}</b> · ID ${x.proprietario_id ?? '—'}</p>
+                                <p>👤 Freelancer: <b style="color:#fff">${esc(x.freelancer_nome || '—')}</b> · ID ${x.freelancer_id}</p>
+                                <p>🪑 ${vaga}</p>
+                                <p>📅 Confirmada em ${dataConf} às ${horaConf}</p>
+                                ${chegada}
+                                ${fim}
+                                <p style="font-size:11px">Conexão #${x.id} · Barbearia ID ${x.barbearia_id ?? '—'}</p>
+                                <div class="acoes">
+                                    ${x.proprietario_id ? `<button class="btn btn-neutro" onclick="ir('perfil', {id:${x.proprietario_id}})">VER PROPRIETÁRIO</button>` : ''}
+                                    <button class="btn btn-neutro" onclick="ir('perfil', {id:${x.freelancer_id}})">VER FREELANCER</button>
+                                </div>
+                            </div>`;
+                    }).join('');
+                };
+                atualizarAtendimento = carregar;
+                try { await carregar(); } catch (err) {
+                    const box = document.getElementById('lista');
+                    if (box) box.innerHTML = erroHtml(err);
+                }
             };
 
             VIEWS.cadeiras = async () => {

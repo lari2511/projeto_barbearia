@@ -132,6 +132,9 @@ def registrar_evento(
         criado_em=datetime.utcnow(),
     )
     db.add(evento)
+    # Histórico de conexões do ADM (confirmação / cancelamento / desistência), mesma transação.
+    from app.conexoes_diaria import ao_registrar_evento
+    ao_registrar_evento(db, evento, vaga)
     return evento
 
 

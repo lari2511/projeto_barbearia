@@ -306,6 +306,9 @@ def aplicar_freelancer_na_cadeira(db: Session, vaga: CadeiraAcionada, freelancer
         freelancer.barbearia_atual_id = vaga.barbearia_id
         freelancer.horario_chegada = datetime.utcnow()
         freelancer.saida_pendente = None
+    # Histórico de conexões do ADM: hora em que o freelancer da diária assumiu a cadeira.
+    from app.conexoes_diaria import registrar_chegada
+    registrar_chegada(db, vaga, freelancer_id)
     return freelancer
 
 
@@ -339,6 +342,11 @@ def concluir_selecao_no_desbloqueio(db: Session, cadeira: Cadeira) -> Optional[d
 
     if indisponivel:
         vaga.status = STATUS_CANCELADA
+        from app import conexoes_diaria
+        conexoes_diaria.registrar_encerramento(
+            db, vaga.id, vaga.barbeiro_id, conexoes_diaria.ENCERRADA_SEM_CHEGADA,
+            motivo="Cadeira desbloqueada com o freelancer indisponível",
+        )
         if freelancer:
             db.add(Notificacao(
                 usuario_id=freelancer.id,

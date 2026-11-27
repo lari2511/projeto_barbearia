@@ -1260,6 +1260,37 @@ class EventoSelecaoVaga(Base):
     criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
 
+class ConexaoDiaria(Base):
+    """
+    Histórico de conexões do ADM (app/conexoes_diaria.py): uma linha por diária CONFIRMADA pelo
+    freelancer, criada na própria transação da confirmação. Nunca é apagada: cancelamento e
+    desistência só mudam o status. Nomes guardados como estavam na confirmação; sem FK, para o
+    registro sobreviver à remoção da vaga ou dos usuários.
+    """
+    __tablename__ = "conexoes_diaria"
+    __table_args__ = (UniqueConstraint("vaga_id", "freelancer_id", name="uq_conexao_diaria_vaga_freelancer"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    vaga_id = Column(Integer, nullable=False, index=True)
+    candidatura_id = Column(Integer, nullable=True)
+    barbearia_id = Column(Integer, nullable=True, index=True)
+    proprietario_id = Column(Integer, nullable=True, index=True)
+    freelancer_id = Column(Integer, nullable=False, index=True)
+    barbearia_nome = Column(String(255), nullable=True)
+    proprietario_nome = Column(String(255), nullable=True)
+    freelancer_nome = Column(String(255), nullable=True)
+    cadeira_numero = Column(Integer, nullable=True)
+    dia_diaria = Column(Date, nullable=True, index=True)
+    # CONFIRMADA | CANCELADA_PELO_PROPRIETARIO | CANCELADA_PELO_FREELANCER | ENCERRADA_SEM_CHEGADA
+    status = Column(String(40), nullable=False, default="CONFIRMADA", index=True)
+    confirmada_em = Column(DateTime, nullable=False, index=True)
+    chegada_em = Column(DateTime, nullable=True)  # freelancer assumiu a cadeira (vaga ocupada)
+    cancelada_em = Column(DateTime, nullable=True)
+    cancelada_por_id = Column(Integer, nullable=True)
+    motivo_cancelamento = Column(String(600), nullable=True)
+    atualizado_em = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
 class MensagemVaga(Base):
     """Chat privado da vaga: dono da barbearia e freelancer escolhido (ver routes_vaga_chat.py)."""
 
