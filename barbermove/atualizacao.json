@@ -1,4 +1,4 @@
 {
-  "versao_importante": 5,
+  "versao_importante": 6,
   "_como_usar": "Aumente versao_importante em 1 ao publicar mudanca visual, funcionalidade nova ou alteracao importante de tela: quem estiver com o app aberto ve 'Nova atualizacao disponivel! [ATUALIZAR AGORA]'. Mudanca pequena: nao mexa aqui; o app aplica sozinho, sem aviso, quando voltar do segundo plano."
 }

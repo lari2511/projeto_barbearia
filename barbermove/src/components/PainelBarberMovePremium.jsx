@@ -605,7 +605,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   // Nao assume a cadeira nem muda o status pra PRESENTE - isso so acontece
   // quando o proprietario escolhe o freelancer entre os candidatos.
   const candidatarSeVagaRelampago = async (vagaId, direta = false) => {
-    if (!vagaId || candidaturaTravadaPorSaldo) return;
+    if (!vagaId || candidaturaTravadaPorSaldo || perfilEmAnalise) return;
     try {
       setAceitandoVagaId(vagaId);
       const res = await fetch(`${API_URL}/api/v1/on-demand/cadeiras-acionadas/${vagaId}/candidatar-se`, {
@@ -748,13 +748,15 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
         <div className="shrink-0 flex flex-col gap-1.5" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
-            onClick={() => !candidaturaTravadaPorSaldo && candidatarSeVagaRelampago(vaga.id, direta)}
-            disabled={aceitandoVagaId === vaga.id || candidaturaTravadaPorSaldo || jaCandidatado}
+            onClick={() => !candidaturaTravadaPorSaldo && !perfilEmAnalise && candidatarSeVagaRelampago(vaga.id, direta)}
+            disabled={aceitandoVagaId === vaga.id || candidaturaTravadaPorSaldo || perfilEmAnalise || jaCandidatado}
             className="rounded-lg bg-red-600 hover:bg-red-500 disabled:bg-red-800/50 disabled:text-red-200/80 text-white px-3 py-2 text-xs font-bold"
           >
             {candidaturaTravadaPorSaldo
               ? '⛔ Bloqueado'
-              : direta
+              : perfilEmAnalise && !jaCandidatado
+                ? '⏳ Em análise'
+                : direta
                 ? (jaCandidatado ? 'Vaga aceita' : aceitandoVagaId === vaga.id ? 'Enviando...' : 'Aceitar')
                 : (jaCandidatado ? 'Candidatura enviada' : aceitandoVagaId === vaga.id ? 'Candidatando...' : 'Candidatar-se')}
           </button>
@@ -1167,6 +1169,9 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   const taxaPendente = Boolean(pagamentoDiario?.bloqueado ?? ganhos?.pagamento_diario?.bloqueado);
   // Com taxa pendente o botao segue ativo: o backend recusa e a mensagem explica como voltar a trabalhar.
   const candidaturaTravadaPorSaldo = bloqueadoFinanceiro && !taxaPendente;
+  // Só freelancer aprovado pelo ADM se candidata (o backend também recusa). O perfil é
+  // recarregado a cada 8 s: quando o ADM aprovar, libera sozinho.
+  const perfilEmAnalise = perfil?.perfil_aprovado === false;
   const saldoCarteiraAtual = Number(ganhos?.saldo_carteira || 0);
   const historicoChamados = chamados.filter((c) => ['concluido', 'concluído', 'cancelado'].includes((c.status || '').toLowerCase()));
   const filaEspera = chamados
@@ -1269,7 +1274,16 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
                 </div>
               )}
 
-              <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} />
+              <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} perfilEmAnalise={perfilEmAnalise} />
+
+              {perfilEmAnalise && (
+                <div data-testid="aviso-perfil-em-analise" className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
+                  <p className="text-sm font-black text-amber-300">⏳ Perfil em análise</p>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-50/90">
+                    Seu perfil ainda está em análise. Você poderá se candidatar às vagas assim que for aprovado pelo BarberMove.
+                  </p>
+                </div>
+              )}
 
               {/* 30 dias grátis de candidatura (só no Home do freelancer), perto das vagas. */}
               <AvisoGratuidade API_URL={API_URL} token={token} />
@@ -1364,6 +1378,15 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
           {tab === 'chamados' && (
             <div className="p-4 space-y-3">
               <h2 className="text-xs font-black text-zinc-500 uppercase tracking-widest">Chamados</h2>
+
+              {perfilEmAnalise && (
+                <div data-testid="aviso-perfil-em-analise" className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
+                  <p className="text-sm font-black text-amber-300">⏳ Perfil em análise</p>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-50/90">
+                    Seu perfil ainda está em análise. Você poderá se candidatar às vagas assim que for aprovado pelo BarberMove.
+                  </p>
+                </div>
+              )}
 
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
                 <p className="text-[11px] text-zinc-400 uppercase tracking-wide">Status atual</p>

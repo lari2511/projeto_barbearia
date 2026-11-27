@@ -535,6 +535,9 @@ def _preparar_confirmacao(db: Session, usuario: models.Usuario, vaga_id: int):
     from app.cobrancas.efeitos import Preparo
     from app.vagas import STATUS_AGUARDANDO_CONFIRMACAO
 
+    from app.routes_on_demand import exigir_freelancer_aprovado
+
+    exigir_freelancer_aprovado(db, usuario.id)
     vaga = db.query(models.CadeiraAcionada).filter(models.CadeiraAcionada.id == vaga_id).first()
     if not vaga or vaga.barbeiro_id != usuario.id:
         raise HTTPException(status_code=404, detail="Vaga não encontrada")
@@ -555,7 +558,10 @@ def _preparar_confirmacao(db: Session, usuario: models.Usuario, vaga_id: int):
 
 
 def _motivo_vaga_indisponivel(db: Session, freelancer: models.Usuario, vaga: Optional[models.CadeiraAcionada]):
-    from app.routes_on_demand import candidatura_existente
+    from app.routes_on_demand import candidatura_existente, freelancer_aprovado
+
+    if not freelancer_aprovado(db, freelancer.id):
+        return "Seu perfil não está aprovado pelo BarberMove"
 
     if not vaga or (vaga.convidado_id is not None and vaga.convidado_id != freelancer.id):
         return "A vaga não foi encontrada"

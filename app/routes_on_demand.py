@@ -1575,6 +1575,23 @@ async def cancelar_cadeira_acionada(
     return _serializar_cadeira_acionada(vaga)
 
 
+MENSAGEM_PERFIL_EM_ANALISE = (
+    "Seu perfil ainda está em análise. Você poderá se candidatar às vagas assim que for aprovado pelo BarberMove."
+)
+
+
+def freelancer_aprovado(db: Session, usuario_id: int) -> bool:
+    """Aprovação REAL e atual, lida do banco (nunca do token nem do que o app mandou)."""
+    linha = db.query(Usuario.perfil_aprovado, Usuario.bloqueado_por_admin).filter(Usuario.id == usuario_id).first()
+    return bool(linha and linha[0] is True and linha[1] is not True)
+
+
+def exigir_freelancer_aprovado(db: Session, usuario_id: int) -> None:
+    """Pendente / em análise, reprovado ou bloqueado pelo ADM: não se candidata nem confirma diária."""
+    if not freelancer_aprovado(db, usuario_id):
+        raise HTTPException(status_code=403, detail=MENSAGEM_PERFIL_EM_ANALISE)
+
+
 def validar_candidatura(db: Session, current_user: Usuario, vaga_id: int):
     """
     Regras para o freelancer se candidatar (as mesmas de sempre). Lanca HTTPException.
@@ -1583,6 +1600,8 @@ def validar_candidatura(db: Session, current_user: Usuario, vaga_id: int):
     """
     if current_user.tipo != "barbeiro":
         raise HTTPException(status_code=403, detail="Apenas barbeiros podem se candidatar a essa vaga")
+    # Só freelancer APROVADO pelo ADM se candidata (vale para candidatar-se e para o Pix da taxa).
+    exigir_freelancer_aprovado(db, current_user.id)
 
     from app.pagamento_diario import MENSAGEM_TAXA_PENDENTE, freelancer_bloqueado
     if freelancer_bloqueado(db, current_user.id):
@@ -1912,6 +1931,8 @@ async def listar_candidatos_cadeira_acionada(
         .filter(CadeiraAcionadaCandidatura.status.notin_([
             "RECUSADO_PELO_FREELANCER", "CANCELADO_PELO_PROPRIETARIO", "DESISTENCIA_PELO_FREELANCER",
         ]))
+        # Só freelancer aprovado pelo ADM (e não bloqueado) aparece para o dono escolher.
+        .filter(Usuario.perfil_aprovado.is_(True), Usuario.bloqueado_por_admin.isnot(True))
         .order_by(CadeiraAcionadaCandidatura.criado_em.asc())
         .all()
     )
@@ -1972,6 +1993,8 @@ async def escolher_freelancer_cadeira_acionada(
     # A cadeira nao pode mudar de mao nem o freelancer ser escolhido duas vezes em paralelo.
     travar_barbearia(db, barbearia.id)
     cadeira_da_vaga = db.query(Cadeira).filter(Cadeira.id == vaga.cadeira_id).first() if vaga.cadeira_id else None
+    if not freelancer_aprovado(db, request.barbeiro_id):
+        raise HTTPException(status_code=409, detail="Este freelancer ainda não foi aprovado pelo BarberMove")
     if cadeira_da_vaga and cadeira_da_vaga.freelancer_id not in (None, request.barbeiro_id):
         raise HTTPException(status_code=409, detail="Esta cadeira ja esta com outro freelancer")
 
@@ -2209,6 +2232,7 @@ async def confirmar_diaria(
     vaga = _vaga_selecionada_do_freelancer(db, current_user, vaga_id)
     if vaga.status == STATUS_AGUARDANDO_DESBLOQUEIO:
         return _serializar_cadeira_acionada(vaga)  # ja confirmada (clique repetido)
+    exigir_freelancer_aprovado(db, current_user.id)
     if vaga.status != STATUS_AGUARDANDO_CONFIRMACAO:
         raise HTTPException(status_code=409, detail="Esta vaga nao esta mais disponivel para confirmacao")
     if freelancer_bloqueado(db, current_user.id):

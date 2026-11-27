@@ -24,7 +24,7 @@ const textoDia = (iso) => {
 
 // Vagas para as quais o freelancer foi selecionado. Diária: a seleção só vale depois que ele
 // CONFIRMA (ou RECUSA); depois de confirmar, pode DESISTIR. Todas as regras ficam no backend.
-export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
+export default function MinhasVagasSelecionadas({ API_URL, token, notify, perfilEmAnalise = false }) {
   const [vagas, setVagas] = useState([]);
   const [chatVaga, setChatVaga] = useState(null);
   const [acao, setAcao] = useState(null); // `${tipo}-${vagaId}` em andamento
@@ -175,7 +175,8 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify }) {
                   type="button"
                   data-testid="confirmar-diaria"
                   onClick={() => confirmar(vaga)}
-                  disabled={!!acao}
+                  disabled={!!acao || perfilEmAnalise}
+                  title={perfilEmAnalise ? 'Seu perfil precisa ser aprovado pelo BarberMove' : undefined}
                   className="flex-1 min-w-[130px] rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                   CONFIRMAR DIÁRIA
