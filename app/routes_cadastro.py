@@ -40,11 +40,14 @@ def cadastro_rapido(dados: schemas.CadastroRapido, request: Request, db: Session
 
     # Freelancer: 18 anos completos. Menor não chega a ter conta criada (nem a data guardada).
     nascimento = None
+    from app.verificacao_email import exigir_email_verificado
     if dados.tipo == "barbeiro":
         if not dados.data_nascimento:
             raise HTTPException(status_code=400, detail="Informe sua data de nascimento")
         nascimento = interpretar_data_nascimento(dados.data_nascimento)
         exigir_maioridade_freelancer(nascimento)
+    # Freelancer e proprietário: e-mail confirmado por código antes de criar a conta.
+    exigir_email_verificado(dados.tipo, email, dados.verificacao_email)
 
     agora = datetime.now()
     usuario = models.Usuario(

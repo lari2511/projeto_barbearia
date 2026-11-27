@@ -104,6 +104,7 @@ TEMPOS_EXPERIENCIA_PERFIL = ["1 ano", "2 anos", "3 anos", "4 anos ou mais"]
 
 class BarbeiroCreate(UsuarioBase):
     cpf: str  # Agora obrigatório
+    verificacao_email: Optional[str] = None  # comprovante do código de e-mail
     endereco: Optional[str] = None
     latitude: Optional[float] = None  # Opcional - usado apenas na busca dinâmica
     longitude: Optional[float] = None  # Opcional - usado apenas na busca dinâmica
@@ -149,6 +150,7 @@ class BarbeiroCreate(UsuarioBase):
 
 class BarbeariaCreate(UsuarioBase):
     nome_barbearia: str  # Nome público do estabelecimento (diferente do nome do dono)
+    verificacao_email: Optional[str] = None  # comprovante do código de e-mail
     endereco: str  # OBRIGATÓRIO - localização física fixa
     cep: Optional[str] = None
     cpf: Optional[str] = None  # Dono usa CPF OU CNPJ, nunca os dois obrigatórios
@@ -872,6 +874,7 @@ class CadastroRapido(BaseModel):
     senha: str
     tipo: str
     data_nascimento: Optional[str] = None  # obrigatória para freelancer (18 anos completos)
+    verificacao_email: Optional[str] = None  # comprovante do código de e-mail (freelancer/proprietário)
 
     @field_validator("senha")
     @classmethod

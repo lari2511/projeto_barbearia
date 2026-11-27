@@ -435,8 +435,11 @@ def _usuario_db(uid):
 
 
 def _cadastrar_freelancer_real(http, email):
+    from app.verificacao_email import emitir_comprovante
+
     r = http.post(f"{V1}/cadastro-rapido/", json={
         "tipo": "barbeiro", "email": email, "senha": SENHA, "data_nascimento": "1990-05-10",
+        "verificacao_email": emitir_comprovante(email),  # e-mail já confirmado por código
     })
     assert r.status_code == 200, r.text
     return r.json()["usuario"]["id"]

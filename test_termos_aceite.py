@@ -62,6 +62,10 @@ def _nascimento(anos, dias=0):
 
 
 def cadastrar(http, tipo, email, **extra):
+    from app.verificacao_email import emitir_comprovante
+
+    if tipo in ("barbeiro", "barbearia"):  # e-mail já confirmado por código (test_verificacao_email.py)
+        extra.setdefault("verificacao_email", emitir_comprovante(email))
     r = http.post("/api/v1/cadastro-rapido/", json={"email": email, "senha": "123456", "tipo": tipo, **extra})
     return r
 

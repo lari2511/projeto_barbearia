@@ -3,6 +3,7 @@ import { ArrowLeft, Mail, Scissors, Store, User, Lock } from 'lucide-react'
 import { useApp } from '../contexts/AppContext'
 import { Button, Input } from './Common'
 import CamposFreelancer from './CamposFreelancer'
+import VerificacaoEmailCodigo from './VerificacaoEmailCodigo'
 import CaixasTermos, { todosConfirmados } from './CaixasTermos'
 import { enviarCadastroFreelancer, erroDataNascimentoFreelancer, MAX_FOTOS_TRABALHOS } from '../utils/cadastroFreelancer'
 import { aceitarDocumentos, listarDocumentos } from '../utils/termos'
@@ -73,6 +74,9 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
   const [documentos, setDocumentos] = useState([])
   const [confirmados, setConfirmados] = useState({})
   const ehFreelancer = selectedType === 'barbeiro'
+  // Proprietário e freelancer confirmam o e-mail por código antes de criar a conta.
+  const exigeCodigoEmail = selectedType === 'barbeiro' || selectedType === 'barbearia'
+  const [comprovanteEmail, setComprovanteEmail] = useState(null)
 
   useEffect(() => {
     let ativo = true
@@ -125,6 +129,10 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
       setLocalError('As senhas não coincidem.')
       return
     }
+    if (exigeCodigoEmail && !comprovanteEmail) {
+      setLocalError('Confirme seu e-mail com o código que enviamos.')
+      return
+    }
     if (ehFreelancer) {
       const erroNascimento = erroDataNascimentoFreelancer(nascimento)
       if (erroNascimento) {
@@ -166,6 +174,7 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
         },
       }
       const dados = ehFreelancer ? { email, senha: form.senha, data_nascimento: nascimento } : { email, senha: form.senha }
+      if (exigeCodigoEmail) dados.verificacao_email = comprovanteEmail
       const result = await register(selectedType, dados, opcoes)
       void enviarDiagnosticoCadastro(API_URL, 'submit:resultado', result ? 'register() retornou sucesso' : 'register() retornou false/falha', { sucesso: Boolean(result) })
       if (!result) {
@@ -207,7 +216,11 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
               <button
                 key={item.type}
                 type="button"
-                onClick={() => setSelectedType(item.type)}
+                onClick={() => {
+                  setSelectedType(item.type)
+                  // Cliente não usa o código; ao voltar para proprietário/freelancer confirma de novo.
+                  if (item.type === 'cliente') setComprovanteEmail(null)
+                }}
                 className={`rounded-2xl border p-2 text-left transition ${active ? 'border-orange-500 bg-orange-500/10' : 'border-zinc-800 bg-black/30'}`}
               >
                 <Icon size={18} className={`mb-2 ${active ? 'text-orange-400' : 'text-zinc-400'}`} />
@@ -238,6 +251,9 @@ export default function Cadastro({ initialType = 'cliente', onBack, onSuccess })
             placeholder="voce@email.com"
             required
           />
+          {exigeCodigoEmail && (
+            <VerificacaoEmailCodigo API_URL={API_URL} email={form.email} onVerificado={setComprovanteEmail} />
+          )}
 
           <Input
             label="Senha"

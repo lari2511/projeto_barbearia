@@ -57,6 +57,7 @@ from .routes_visibilidade import router as router_visibilidade  # 👁️ Camada
 from .routes_interesse import router as router_interesse  # 👀 Interesse de clientes (perfil de barbearia sem cadeira disponivel)
 from .routes_alteracao_servico import router as router_alteracao_servico  # ✂️ Alteração de serviço pelo freelancer (confirmada pelo cliente)
 from .routes_cobrancas import router as router_cobrancas  # 💠 Cobranças Pix (Mercado Pago)
+from .verificacao_email import router as router_verificacao_email  # 📧 Código de verificação de e-mail no cadastro
 from .routes_cadastro import router as router_cadastro  # 📝 Cadastro rápido (e-mail + senha) e completar perfil
 from .routes_termos import router as router_termos  # 📜 Termos de Uso / Privacidade: aceite obrigatório
 from .termos.middleware import ExigirAceiteTermosMiddleware
@@ -167,6 +168,7 @@ from .routes_conta import router as router_conta  # noqa: E402
 app.include_router(router_conta)  # 🗑️ LGPD: exclusão da conta pelo usuário
 app.include_router(router_visibilidade)  # 👁️ Visibilidade do ecossistema local (freelancer vê barbearias / dono vê freelancers)
 app.include_router(router_cobrancas)  # 💠 Cobranças Pix (Mercado Pago)
+app.include_router(router_verificacao_email)  # 📧 Código de verificação de e-mail no cadastro
 app.include_router(router_cadastro)  # 📝 Cadastro rápido e completar perfil
 app.include_router(router_termos)  # 📜 Termos de Uso / Privacidade
 app.include_router(router_interesse)  # 👀 Interesse de clientes em atendimento (agregado, via sino de notificações)

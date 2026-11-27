@@ -1222,6 +1222,20 @@ class CadeiraAcionadaCandidatura(Base):
     barbeiro = relationship("Usuario", foreign_keys=[barbeiro_id])
 
 
+class CodigoVerificacaoEmail(Base):
+    """Código de 6 dígitos do cadastro (app/verificacao_email.py). Só o HMAC, nunca o código."""
+    __tablename__ = "codigos_verificacao_email"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), nullable=False, index=True)
+    codigo_hash = Column(String(64), nullable=False)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
+    expira_em = Column(DateTime, nullable=False)
+    usado_em = Column(DateTime, nullable=True)
+    invalidado = Column(Boolean, default=False, nullable=False)
+    tentativas = Column(Integer, default=0, nullable=False)
+
+
 class EventoSelecaoVaga(Base):
     """
     Histórico das ações sobre a seleção de um freelancer numa vaga (só inserção, para o ADM):

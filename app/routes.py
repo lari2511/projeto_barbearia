@@ -936,6 +936,8 @@ def cadastrar_barbeiro(
         raise HTTPException(status_code=400, detail="Informe sua data de nascimento")
     nascimento = interpretar_data_nascimento(barbeiro.data_nascimento)
     exigir_maioridade_freelancer(nascimento)
+    from app.verificacao_email import exigir_email_verificado
+    exigir_email_verificado("barbeiro", email_normalizado, barbeiro.verificacao_email)
 
     novo_usuario = models.Usuario(
         email=email_normalizado,
@@ -1012,6 +1014,9 @@ def cadastrar_barbearia(
         cnpj_existente = db.query(models.Usuario).filter(models.Usuario.cnpj == barbearia.cnpj).first()
         if cnpj_existente:
             raise HTTPException(status_code=400, detail="CNPJ já cadastrado")
+
+    from app.verificacao_email import exigir_email_verificado
+    exigir_email_verificado("barbearia", email_normalizado, barbearia.verificacao_email)
 
     novo_usuario = models.Usuario(
         email=email_normalizado,

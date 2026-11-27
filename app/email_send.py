@@ -405,3 +405,27 @@ async def send_perfil_approved_email(email_to: EmailStr, user_name: str = "Usuá
             )
         except Exception:
             return False
+
+
+def enviar_codigo_verificacao(email_to: str, codigo: str, validade_minutos: int = 10) -> bool:
+    """Código de 6 dígitos do cadastro (Brevo -> Resend -> SMTP, via email_utils.send_email)."""
+    from .email_utils import send_email
+
+    subject = f"BarberMove - seu código de verificação: {codigo}"
+    html_body = (
+        "<div style='font-family:Arial,sans-serif;max-width:420px'>"
+        "<p>Olá!</p>"
+        "<p>Use o código abaixo para confirmar seu e-mail no BarberMove:</p>"
+        f"<p style='font-size:30px;font-weight:bold;letter-spacing:6px;margin:18px 0'>{codigo}</p>"
+        f"<p>O código vale por {validade_minutos} minutos. Se você não pediu este código, ignore este e-mail.</p>"
+        "</div>"
+    )
+    text_body = (
+        f"Seu código de verificação do BarberMove é {codigo}.\n"
+        f"Ele vale por {validade_minutos} minutos. Se você não pediu este código, ignore este e-mail.\n"
+    )
+    try:
+        return bool(send_email(subject=subject, to_email=str(email_to), html_body=html_body, text_body=text_body))
+    except Exception as exc:  # noqa: BLE001
+        print(f"❌ [CODIGO E-MAIL] Falha no envio para {mascarar_email(str(email_to))}: {exc}")
+        return False
