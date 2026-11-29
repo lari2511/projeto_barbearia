@@ -179,6 +179,21 @@ def gratuidade_candidatura(usuario_atual=Depends(get_current_user)):
     }
 
 
+@router.get("/gratuidade-cadeira")
+def gratuidade_cadeira_dono(db: Session = Depends(get_db), usuario_atual=Depends(get_current_user)):
+    """
+    Proprietário: situação dos 30 dias grátis da 1ª cadeira, para o aviso do Home. Só leitura
+    (além de gravar a mudança de status). Cálculo oficial em app/gratuidade_cadeira.py.
+    """
+    if usuario_atual.tipo != "barbearia":
+        raise HTTPException(status_code=403, detail="Apenas proprietários têm a cadeira grátis de lançamento")
+    from app import gratuidade_cadeira
+
+    dados = gratuidade_cadeira.situacao(db, usuario_atual)
+    db.commit()
+    return dados
+
+
 @router.get("/{identificador}")
 def consultar_cobranca(
     identificador: str,

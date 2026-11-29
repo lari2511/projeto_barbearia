@@ -162,6 +162,9 @@ def completar_cadastro(
         if not u.perfil_aprovado:
             u.perfil_aprovado = True
             u.perfil_aprovado_em = datetime.now()
+        # Cadastro concluído: 1ª cadeira grátis por 30 dias, uma vez só (app/gratuidade_cadeira.py).
+        from app import gratuidade_cadeira
+        gratuidade_cadeira.conceder(db, u, barbearia)
 
     u.cadastro_pendente = False
     try:

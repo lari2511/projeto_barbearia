@@ -1048,6 +1048,11 @@ def cadastrar_barbearia(
     db.commit()
     db.refresh(nova_barbearia)
 
+    # Cadastro concluído de uma vez: 1ª cadeira grátis por 30 dias (app/gratuidade_cadeira.py).
+    from app import gratuidade_cadeira
+    gratuidade_cadeira.conceder(db, novo_usuario, nova_barbearia)
+    db.commit()
+
     # Enviar email de avaliação pendente em background
     # from .email import send_perfil_awaiting_approval_email
     # Temporariamente comentado para testes

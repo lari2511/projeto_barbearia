@@ -1008,6 +1008,9 @@ def aplicar_pagamento_mensalidade(
     )
     db.add(fatura)
     db.flush()
+    # Cadeira dos 30 dias grátis paga: o benefício vira assinatura (status CONVERTIDO).
+    from app import gratuidade_cadeira
+    gratuidade_cadeira.sincronizar_da_barbearia(db, barbearia.id, hoje)
     return novo_vencimento
 
 

@@ -16,6 +16,7 @@ import CronometroAtendimento, { parseDataServidorUTC } from './CronometroAtendim
 import DeslocamentoAtendimento from './DeslocamentoAtendimento';
 import ChatRoom from './ChatRoom';
 import AnunciarVagas from './AnunciarVagas';
+import AvisoGratuidadeCadeira from './AvisoGratuidadeCadeira';
 import EnviarVagaDireta from './EnviarVagaDireta';
 import { textoDistanciaCandidato } from '../utils/vagas';
 
@@ -1194,6 +1195,13 @@ export default function ShopDashboard({ token, logout, notify, API_URL }) {
                 {/* ABA: INÍCIO — Minha barbearia -> Freelancers BarberMove perto de mim -> Total */}
                 {tab === 'inicio' && (
                     <div className="p-4 space-y-4 max-w-3xl mx-auto w-full">
+                        {/* 30 dias grátis da 1ª cadeira (some quando a cadeira vira assinatura paga). */}
+                        <AvisoGratuidadeCadeira
+                            API_URL={API_URL}
+                            token={token}
+                            notify={notify}
+                            onAbrirAssinatura={() => setTab('assinatura')}
+                        />
                         {/* AVALIAR FREELANCER: liberada na confirmação final da diária (1 por diária). */}
                         <AvaliacoesDiariaPendentes API_URL={API_URL} token={token} notify={notify} />
                         <div className="bm-card bg-zinc-900 rounded-2xl px-3 py-2.5 border border-zinc-800/60 flex items-center gap-3">

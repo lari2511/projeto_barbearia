@@ -58,6 +58,8 @@ class OrigemContratacaoCadeira(str, enum.Enum):
     """Origem da contratação da cadeira no plano da barbearia."""
     COMPRA_INICIAL = "compra_inicial"
     ADICIONAL = "adicional"
+    # 1ª cadeira grátis por 30 dias, concedida ao concluir o cadastro (app/gratuidade_cadeira.py).
+    GRATUIDADE_LANCAMENTO = "gratuidade_lancamento"
 
 class BarbeariaFreelancer(Base):
     """Relacionamento entre barbearias e freelancers (para bloqueios)"""
@@ -1029,6 +1031,33 @@ class CadeiraContratada(Base):
 
     assinatura = relationship("AssinaturaBarbearia", back_populates="cadeiras_contratadas")
     barbearia = relationship("Barbearia")
+
+
+class GratuidadeCadeira(Base):
+    """
+    30 dias grátis na 1ª cadeira do proprietário (regras em app/gratuidade_cadeira.py).
+    Uma linha por dono e por barbearia, para sempre: é o que impede ganhar o benefício de novo.
+    Datas em UTC sem fuso, como o resto do banco.
+    """
+    __tablename__ = "gratuidades_cadeira"
+
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), unique=True, nullable=False, index=True)
+    barbearia_id = Column(Integer, ForeignKey("barbearias.id"), unique=True, nullable=False, index=True)
+    # Cadeira beneficiada (a cadeira contratada que nasce com vencimento no fim da gratuidade).
+    cadeira_contratada_id = Column(Integer, ForeignKey("cadeiras_contratadas.id"), nullable=True)
+
+    cadastro_concluido_em = Column(DateTime, nullable=False)
+    inicio_em = Column(DateTime, nullable=False)
+    fim_em = Column(DateTime, nullable=False)
+
+    # GRATUITO | EXPIRADO | CONVERTIDO (em assinatura paga)
+    status = Column(String, default="GRATUITO", nullable=False, index=True)
+    expirado_em = Column(DateTime, nullable=True)
+    convertido_em = Column(DateTime, nullable=True)
+
+    criado_em = Column(DateTime, default=datetime.utcnow)
+    atualizado_em = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class FaturaAssinatura(Base):

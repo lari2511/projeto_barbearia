@@ -40,5 +40,7 @@ export const criarPixCandidaturaVaga = (API_URL, token, vagaId, confirmacao = fa
 export const obterCreditosCandidatura = (API_URL, token) => chamar(API_URL, token, '/creditos-candidatura');
 // 30 dias grátis de candidatura: situação calculada só no backend (aviso do Home do freelancer).
 export const obterGratuidadeCandidatura = (API_URL, token) => chamar(API_URL, token, '/gratuidade-candidatura');
+// 30 dias grátis da 1ª cadeira do proprietário: situação calculada só no backend (aviso do Home do dono).
+export const obterGratuidadeCadeira = (API_URL, token) => chamar(API_URL, token, '/gratuidade-cadeira');
 export const consultarCobranca =(API_URL, token, identificador) =>
   chamar(API_URL, token, `/${encodeURIComponent(identificador)}`);
