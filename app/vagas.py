@@ -171,6 +171,59 @@ def iniciar_presenca_da_diaria(db: Session, freelancer: Usuario, vaga: CadeiraAc
     concluir_chegada_por_presenca(db, freelancer, vaga.barbearia_id)
 
 
+def encerrar_vinculo_da_diaria_cancelada(db: Session, vaga: CadeiraAcionada, freelancer: Optional[Usuario]) -> dict:
+    """
+    "Cancelar seleção" de diária JÁ CONFIRMADA: a cadeira da vaga volta a ficar livre na hora e a
+    presença criada pela confirmação é encerrada, sem esperar nenhuma ação do freelancer.
+    Não faz commit (mesma transação do cancelamento).
+
+    Só mexe no que é desta diária:
+    - cadeira: só a cadeira da vaga, e só se estiver com este freelancer;
+    - presença: só se nasceu desta diária (conexão com presença aberta) e ele segue presente
+      nesta barbearia. Quem já estava presente antes da confirmação continua presente.
+    Com cliente na fila/atendimento nesta barbearia, a presença vira saída pendente (termina os
+    atendimentos já marcados e sai sozinho, Etapa 7); a cadeira é liberada mesmo assim.
+    A saída fica registrada na conexão pelo listener de app/conexoes_diaria.py.
+    """
+    resultado = {"cadeira_liberada": False, "presenca_encerrada": False, "saida_pendente": False}
+    if freelancer is None:
+        return resultado
+
+    cadeira = vaga.cadeira
+    if cadeira is not None and cadeira.freelancer_id == freelancer.id:
+        cadeira.status = StatusCadeira.DISPONIVEL
+        cadeira.freelancer_id = None
+        cadeira.chamado_id = None
+        cadeira.ocupada_em = None
+        cadeira.liberada_em = datetime.utcnow()
+        resultado["cadeira_liberada"] = True
+
+    from app.conexoes_diaria import conexao_da_vaga
+    conexao = conexao_da_vaga(db, vaga.id, freelancer.id)
+    presente_aqui = bool(freelancer.presente_em_local and freelancer.barbearia_atual_id == vaga.barbearia_id)
+    if not presente_aqui or conexao is None or conexao.presenca_em is None or conexao.saida_em is not None:
+        return resultado
+    # Já estava presente antes de confirmar (a confirmação não mexeu na chegada): presença independente.
+    if freelancer.horario_chegada and freelancer.horario_chegada < conexao.presenca_em - timedelta(seconds=5):
+        return resultado
+
+    from app.routes_freelancer_status import contar_atendimentos_ativos
+    if contar_atendimentos_ativos(db, freelancer.id, vaga.barbearia_id) > 0:
+        freelancer.saida_pendente = "offline"
+        freelancer.disponivel = False
+        resultado["saida_pendente"] = True
+        return resultado
+
+    freelancer.presente_em_local = False
+    freelancer.barbearia_atual_id = None
+    freelancer.horario_chegada = None
+    freelancer.saida_pendente = None
+    freelancer.online_regiao = False
+    freelancer.disponivel = False
+    resultado["presenca_encerrada"] = True
+    return resultado
+
+
 def cadeira_esta_bloqueada(cadeira: Optional[Cadeira]) -> bool:
     return bool(cadeira) and cadeira.status == StatusCadeira.BLOQUEADA
 
@@ -345,11 +398,18 @@ def aplicar_freelancer_na_cadeira(db: Session, vaga: CadeiraAcionada, freelancer
 
     freelancer = db.query(Usuario).filter(Usuario.id == freelancer_id).first()
     if freelancer:
+        # Já presente nesta barbearia: sentar na cadeira não muda a hora em que ele chegou
+        # (ordem da lista de presentes e o encerramento da presença da diária dependem dela).
+        ja_presente_aqui = bool(
+            freelancer.presente_em_local and freelancer.barbearia_atual_id == vaga.barbearia_id
+            and freelancer.horario_chegada
+        )
         freelancer.presente_em_local = True
         freelancer.online_regiao = False
         freelancer.disponivel = True
         freelancer.barbearia_atual_id = vaga.barbearia_id
-        freelancer.horario_chegada = datetime.utcnow()
+        if not ja_presente_aqui:
+            freelancer.horario_chegada = datetime.utcnow()
         freelancer.saida_pendente = None
     # Histórico de conexões do ADM: hora em que o freelancer da diária assumiu a cadeira.
     from app.conexoes_diaria import registrar_chegada

@@ -322,7 +322,10 @@ def test_cancelar_depois_da_chegada_exige_confirmacao_reforcada(ambiente):
     assert (ev.estado_anterior, ev.motivo, ev.credito_devolvido) == ("ocupada_por_barbeiro", "programacao", 3.0)
     assert len(_notificacoes(fid, "vaga_selecao_cancelada")) == 1
     assert _extrato(http, fh)["saldo"] == 3.0
-    assert _usuario_db(fid).presente_em_local  # presença não é mexida (sem penalidade automática)
+    # Desde 29/11: a presença criada pela diária acaba junto com o cancelamento e a cadeira fica livre
+    # (sem multa/penalidade). Ver test_cancelamento_libera_cadeira.py.
+    u = _usuario_db(fid)
+    assert not u.presente_em_local and u.barbearia_atual_id is None
 
 
 def test_motivo_obrigatorio(ambiente):

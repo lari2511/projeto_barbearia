@@ -18,7 +18,7 @@ import MinhasVagasSelecionadas from './MinhasVagasSelecionadas';
 import CronometroAtendimento, { parseDataServidorUTC } from './CronometroAtendimento';
 import BotaoVoltar from './BotaoVoltar';
 import { useBackHandler } from '../utils/useBackHandler';
-import { recusarVagaDireta, textoPercentual } from '../utils/vagas';
+import { avisarMensagemVaga, recusarVagaDireta, textoPercentual } from '../utils/vagas';
 import PagamentoPix from './PagamentoPix';
 import CreditosCandidatura from './CreditosCandidatura';
 import AvisoGratuidade from './AvisoGratuidade';
@@ -986,6 +986,8 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
             if (!vaga?.id) return;
             setVagasRelampago((prev) => prev.filter((item) => Number(item.id) !== Number(vaga.id)));
             setVersaoCreditos((v) => v + 1); // escolha/cancelamento pode ter usado ou devolvido crédito
+            // Seleção cancelada pelo dono: "Você foi escolhido" e o chat da diária somem na hora.
+            avisarMensagemVaga();
             return;
           }
 

@@ -42,6 +42,7 @@ from app.vagas import (
     cadeira_esta_bloqueada,
     dia_da_diaria,
     diaria_confirmada_no_dia,
+    encerrar_vinculo_da_diaria_cancelada,
     fim_do_dia_utc,
     cadeiras_vencidas,
     limites_de_anuncio,
@@ -1477,7 +1478,9 @@ async def cancelar_cadeira_acionada(
     A) selecionado, sem confirmar (aguardando_confirmacao): crédito dele volta a ficar livre.
     B) diária confirmada (aguardando_desbloqueio): R$ 3,00 consumidos voltam ao saldo, uma vez.
     C) freelancer já na barbearia (ocupada_por_barbeiro, só diária): exige confirmar_chegada;
-       registra e devolve o crédito; a presença não é alterada (sem multa/penalidade).
+       registra e devolve o crédito (sem multa/penalidade).
+    B e C (diária confirmada): a cadeira da vaga fica livre NA HORA e a presença criada pela
+    confirmação é encerrada (vagas.encerrar_vinculo_da_diaria_cancelada).
     Na diária com freelancer selecionado o motivo é obrigatório. Tudo vai para EventoSelecaoVaga.
     """
     from app import vagas_selecao as sel
@@ -1531,6 +1534,7 @@ async def cancelar_cadeira_acionada(
         raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
 
     freelancer = db.query(Usuario).filter(Usuario.id == freelancer_id).first() if freelancer_id else None
+    encerramento = None
     if freelancer_id:
         devolvido = None
         if status_anterior in (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA):
@@ -1538,6 +1542,11 @@ async def cancelar_cadeira_acionada(
             credito = candidatura_vaga.devolver_no_cancelamento(db, freelancer_id, vaga.id)
             devolvido = float(credito.valor) if credito is not None else None
         # Antes da confirmação o crédito não foi consumido: liberar_creditos_da_vaga (abaixo).
+
+        if vaga_diaria and status_anterior in (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA):
+            # Diária confirmada: a cadeira volta a ficar livre na hora e a presença criada pela
+            # confirmação acaba junto, sem depender de o freelancer sair ou ficar offline.
+            encerramento = encerrar_vinculo_da_diaria_cancelada(db, vaga, freelancer)
 
         candidatura = sel.candidatura_de(db, vaga.id, freelancer_id)
         sel.marcar(candidatura, sel.CANCELADO_PELO_PROPRIETARIO)
@@ -1549,7 +1558,9 @@ async def cancelar_cadeira_acionada(
             cadeira_txt = f" (Cadeira {vaga.cadeira.numero})" if vaga.cadeira and vaga.cadeira.numero else ""
             mensagem = (f"{barbearia.nome} cancelou a sua seleção para a diária de {sel.texto_dia(vaga)}{cadeira_txt}."
                         + (f" Motivo: {motivo_texto}." if motivo_texto else "")
-                        + (" Os R$ 3,00 voltaram para os seus créditos." if devolvido else ""))
+                        + (" Os R$ 3,00 voltaram para os seus créditos." if devolvido else "")
+                        + " Essa oportunidade não está mais ativa. Você continua livre para buscar novas"
+                          " oportunidades pelo BarberMove.")
             titulo = "Seleção cancelada pelo proprietário"
         else:
             mensagem = f"{barbearia.nome} cancelou a vaga para a qual você tinha sido escolhido."
@@ -1570,6 +1581,16 @@ async def cancelar_cadeira_acionada(
     if freelancer is not None and vaga_diaria:
         _push(freelancer, "Seleção cancelada pelo proprietário",
               f"{barbearia.nome} cancelou a sua seleção para a diária.", barbearia.nome)
+
+    if encerramento and any(encerramento.values()):
+        # Painel do freelancer (status PRESENTE) e do dono (cadeira livre) atualizam na hora.
+        await broadcast_event(
+            "freelancer_status_changed",
+            freelancer_id=freelancer_id,
+            barbearia_id=barbearia.id,
+            presente_em_local=bool(freelancer.presente_em_local),
+            saida_pendente=freelancer.saida_pendente,
+        )
 
     await broadcast_event(
         "cadeira_acionada_fechada",
