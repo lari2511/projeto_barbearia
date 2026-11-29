@@ -58,7 +58,7 @@ export default function Login({ onLoginSuccess }) {
     {
       type: 'barbeiro',
       title: 'Sou Freelancer',
-      description: 'Taxa de 10% por serviço',
+      description: 'Encontre oportunidades para trabalhar em barbearias.',
       icon: Scissors,
       color: 'green',
     },
@@ -83,6 +83,7 @@ export default function Login({ onLoginSuccess }) {
               <span className="text-white">Barber</span>
               <span className="text-orange-400">Move</span>
             </h1>
+            <p className="mt-1.5 text-sm font-light italic tracking-wide text-zinc-300">A cadeira gira, o mercado muda.</p>
             <p className="text-zinc-500 text-xs mt-1 tracking-widest uppercase">Seu barbeiro a um toque</p>
           </div>
 
