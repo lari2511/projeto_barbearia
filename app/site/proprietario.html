@@ -55,6 +55,7 @@
       <h1>Encontre profissionais e aproveite melhor suas cadeiras.</h1>
       <p>Anuncie diárias quando precisar de mão de obra, escolha quem vai receber e abra espaço para clientes do BarberMove.</p>
       <nav class="sumario" aria-label="Nesta página">
+        <a href="#video">Vídeo e regras</a>
         <a href="#como-funciona">Como funciona</a>
         <a href="#diarias">Divulgação de diárias</a>
         <a href="#cadeira">Cadeira desbloqueada</a>
@@ -62,6 +63,31 @@
       </nav>
     </div>
   </div>
+
+  <section class="alt" id="video">
+    <div class="largura">
+      <span class="olho">Sou proprietário</span>
+      <h2>Veja como funciona para o proprietário</h2>
+      <div class="video" data-youtube="" data-titulo="Como funciona o BarberMove para proprietários">
+        <div class="video-vazio">
+          <span class="play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+          <p>Vídeo explicativo em breve.</p>
+        </div>
+      </div>
+      <div class="card resumo">
+        <h3>Regras e orientações</h3>
+        <ul>
+          <li><strong>Estabelecimento limpo e organizado.</strong> Receba o profissional em um ambiente cuidado.</li>
+          <li><strong>Estrutura adequada.</strong> Ofereça cadeira em boas condições, iluminação e higiene para o trabalho.</li>
+          <li><strong>Respeito ao freelancer.</strong> Sem discriminação ou assédio, e sem exigir tarefas ou horas além do combinado.</li>
+          <li><strong>Condições claras.</strong> Anuncie vagas reais, com horário, valor, percentual e observações corretos.</li>
+        </ul>
+      </div>
+      <div class="botoes" style="margin-top: 24px;">
+        <a class="botao" href="/baixar#instalar">Baixar o aplicativo</a>
+      </div>
+    </div>
+  </section>
 
   <section id="como-funciona">
     <div class="largura">
@@ -73,7 +99,7 @@
         <li>Disponibilize <strong>oportunidades de diárias</strong> quando precisar de profissionais.</li>
         <li>Receba as <strong>candidaturas</strong> de freelancers interessados.</li>
         <li>Analise os profissionais e <strong>selecione</strong> quem deseja receber.</li>
-        <li><strong>Receba o profissional</strong> na barbearia e libere a cadeira dele no aplicativo.</li>
+        <li>Quando o freelancer confirma, ele aparece como <strong>presente na sua barbearia</strong>. Se a cadeira estiver bloqueada, libere-a no aplicativo quando ele chegar.</li>
         <li><strong>Acompanhe</strong> o funcionamento da diária e utilize as funcionalidades da plataforma.</li>
       </ol>
     </div>
@@ -204,5 +230,22 @@
     <p>© BarberMove</p>
   </div>
 </footer>
+<script>
+  // Vídeo explicativo: preencha data-youtube com o link ou o ID do vídeo no YouTube.
+  document.querySelectorAll('.video[data-youtube]').forEach(function (caixa) {
+    var valor = (caixa.getAttribute('data-youtube') || '').trim();
+    var achado = valor.match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);
+    var id = achado ? achado[1] : (/^[\w-]{11}$/.test(valor) ? valor : '');
+    if (!id) return;
+    var quadro = document.createElement('iframe');
+    quadro.src = 'https://www.youtube-nocookie.com/embed/' + id + '?rel=0';
+    quadro.title = caixa.getAttribute('data-titulo') || 'Vídeo do BarberMove';
+    quadro.loading = 'lazy';
+    quadro.allow = 'accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen';
+    quadro.allowFullscreen = true;
+    caixa.innerHTML = '';
+    caixa.appendChild(quadro);
+  });
+</script>
 </body>
 </html>

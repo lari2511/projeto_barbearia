@@ -55,6 +55,7 @@
       <h1>Trabalhe por diária em barbearias de toda a cidade.</h1>
       <p>Encontre oportunidades, veja as condições antes de se candidatar e atenda clientes da barbearia e do BarberMove.</p>
       <nav class="sumario" aria-label="Nesta página">
+        <a href="#video">Vídeo e regras</a>
         <a href="#como-funciona">Como funciona</a>
         <a href="#diarias">Diárias</a>
         <a href="#status">Presença e status</a>
@@ -63,6 +64,33 @@
       </nav>
     </div>
   </div>
+
+  <section class="alt" id="video">
+    <div class="largura">
+      <span class="olho">Sou freelancer</span>
+      <h2>Veja como funciona para o freelancer</h2>
+      <div class="video" data-youtube="" data-titulo="Como funciona o BarberMove para freelancers">
+        <div class="video-vazio">
+          <span class="play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+          <p>Vídeo explicativo em breve.</p>
+        </div>
+      </div>
+      <div class="card resumo">
+        <h3>Regras e orientações</h3>
+        <ul>
+          <li><strong>Apresentação e postura.</strong> Chegue com roupa limpa e adequada, cuide da higiene e mantenha uma comunicação profissional.</li>
+          <li><strong>Seus materiais.</strong> Leve seus próprios equipamentos e ferramentas, limpos e higienizados.</li>
+          <li><strong>Respeito.</strong> Trate clientes, proprietário e equipe com respeito e cuide da estrutura da barbearia.</li>
+          <li><strong>Compromisso com a diária.</strong> Confirmou, compareça no horário combinado. Ao confirmar, você já aparece como presente na barbearia.</li>
+          <li><strong>Cancelamento.</strong> Antes de confirmar, você pode recusar a seleção informando o motivo, sem custo. Depois de confirmar, avise a barbearia pelo chat da vaga: na desistência, a taxa de candidatura não é devolvida. Se a barbearia cancelar, o crédito volta para você.</li>
+          <li><strong>Remuneração e taxa.</strong> O valor e o percentual de cada diária aparecem no anúncio antes da candidatura. Clientes da barbearia não geram taxa; nos clientes do BarberMove, 10% ficam com a plataforma, pagos por Pix no mesmo dia. A candidatura custa R$ 3,00 por Pix (um pagamento vale várias candidaturas e uma confirmação) e é grátis nos primeiros 30 dias de cadastro.</li>
+        </ul>
+      </div>
+      <div class="botoes" style="margin-top: 24px;">
+        <a class="botao" href="/baixar#instalar">Baixar o aplicativo</a>
+      </div>
+    </div>
+  </section>
 
   <section id="como-funciona">
     <div class="largura">
@@ -74,8 +102,8 @@
         <li>Analise as informações da oportunidade: <strong>barbearia, horário, valor e condições</strong>.</li>
         <li>Escolha as oportunidades às quais deseja <strong>se candidatar</strong>.</li>
         <li>Aguarde a análise e a <strong>confirmação do proprietário</strong>.</li>
-        <li>Quando selecionado, <strong>compareça à barbearia</strong> no horário combinado.</li>
-        <li>Com a sua chegada, o proprietário libera a cadeira no aplicativo, você passa a aparecer como <strong>presente na barbearia</strong> e realiza a diária conforme as condições aceitas.</li>
+        <li>Quando selecionado, <strong>confirme a diária</strong> no aplicativo: você passa a aparecer como <strong>presente na barbearia</strong>.</li>
+        <li><strong>Compareça no horário combinado</strong> e realize a diária conforme as condições aceitas. Se a cadeira estiver bloqueada, o proprietário a libera no aplicativo quando você chegar.</li>
       </ol>
       <div class="aviso azul">
         <p>Você tem autonomia para escolher.</p>
@@ -110,7 +138,7 @@
         <p>Vagas em toda a cidade de São Paulo.</p>
         <p>As oportunidades de diária anunciadas por barbearias da capital paulista ficam visíveis para os freelancers aprovados em toda a cidade, conforme a cobertura configurada no aplicativo. Não é preciso estar perto da barbearia para ver a vaga.</p>
       </div>
-      <p class="nota" style="margin-top: 16px;">Para se candidatar é preciso estar com o perfil aprovado, ativo no aplicativo e com as taxas em dia. A candidatura não tem custo.</p>
+      <p class="nota" style="margin-top: 16px;">Para se candidatar é preciso estar com o perfil aprovado, ativo no aplicativo e com as taxas em dia. A candidatura custa R$ 3,00 por Pix (um pagamento vale várias candidaturas e uma confirmação) e é grátis nos primeiros 30 dias de cadastro.</p>
     </div>
   </section>
 
@@ -239,5 +267,22 @@
     <p>© BarberMove</p>
   </div>
 </footer>
+<script>
+  // Vídeo explicativo: preencha data-youtube com o link ou o ID do vídeo no YouTube.
+  document.querySelectorAll('.video[data-youtube]').forEach(function (caixa) {
+    var valor = (caixa.getAttribute('data-youtube') || '').trim();
+    var achado = valor.match(/(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/);
+    var id = achado ? achado[1] : (/^[\w-]{11}$/.test(valor) ? valor : '');
+    if (!id) return;
+    var quadro = document.createElement('iframe');
+    quadro.src = 'https://www.youtube-nocookie.com/embed/' + id + '?rel=0';
+    quadro.title = caixa.getAttribute('data-titulo') || 'Vídeo do BarberMove';
+    quadro.loading = 'lazy';
+    quadro.allow = 'accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen';
+    quadro.allowFullscreen = true;
+    caixa.innerHTML = '';
+    caixa.appendChild(quadro);
+  });
+</script>
 </body>
 </html>
