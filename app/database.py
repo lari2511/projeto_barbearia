@@ -100,6 +100,12 @@ def _init_db_tabelas():
                 connection.execute(text("ALTER TABLE usuarios ADD COLUMN cadastro_pendente BOOLEAN DEFAULT FALSE"))
                 print("[migracao] Coluna cadastro_pendente criada")
 
+        # Recusa do cadastro pelo ADM (status RECUSADO sem apagar o usuário)
+        if "perfil_recusado_em" not in colunas_existentes:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE usuarios ADD COLUMN perfil_recusado_em TIMESTAMP"))
+                print("[migracao] Coluna perfil_recusado_em criada")
+
         # Freelancer: data de nascimento declarada (18 anos completos)
         if "data_nascimento" not in colunas_existentes:
             with engine.begin() as connection:

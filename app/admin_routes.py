@@ -4,6 +4,8 @@ Endpoints para gerenciar aprovações via interface web
 Protegido por autenticação de admin
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, or_
@@ -21,6 +23,7 @@ from app.routes import get_current_user
 from app.seguranca import url_documento_assinada
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
+logger = logging.getLogger(__name__)
 
 
 def _portfolio_de_usuario(db: Session, usuario: Usuario):
@@ -199,6 +202,7 @@ def listar_pendentes(
     pendentes = db.query(Usuario).filter(
         Usuario.perfil_aprovado == False,
         Usuario.tipo.in_(['barbeiro', 'cliente', 'barbearia']),
+        Usuario.perfil_recusado_em.is_(None),  # recusado sai da fila; volta ao pedir nova análise
         # cadastro rápido ainda sem fotos/documentos: não está pronto para análise
         or_(Usuario.cadastro_pendente == False, Usuario.cadastro_pendente.is_(None)),  # noqa: E712
     ).order_by(Usuario.criado_em).all()
@@ -306,6 +310,7 @@ def obter_usuario_detalhes(
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
     
+    from app import analise_cadastro
     portfolio = _portfolio_de_usuario(db, usuario)
 
     barbearia = None
@@ -328,6 +333,9 @@ def obter_usuario_detalhes(
         "portfolio": portfolio,
         "aprovado": usuario.perfil_aprovado,
         "aprovado_em": usuario.perfil_aprovado_em,
+        "status_analise": analise_cadastro.status_analise(usuario),
+        "recusado_em": _iso(usuario.perfil_recusado_em),
+        "historico_analise": analise_cadastro.historico(db, usuario.id),
     }
 
 @router.post("/api/aprovar/{usuario_id}")
@@ -348,6 +356,8 @@ def aprovar_usuario(
     
     usuario.perfil_aprovado = True
     usuario.perfil_aprovado_em = datetime.now()
+    from app import analise_cadastro
+    analise_cadastro.registrar_aprovacao(db, usuario, admin.id)
     db.commit()
     
     # Enviar email de aprovação em background
@@ -369,104 +379,32 @@ def rejeitar_usuario(
     db: Session = Depends(get_db),
     admin = Depends(verificar_admin)
 ):
-    """Rejeita um usuário"""
+    """
+    Recusa o cadastro: status RECUSADO + data/hora + notificação ao próprio usuário.
+    Não apaga o usuário nem nada dele (refresh_tokens, conversas, candidaturas, pagamentos).
+    Repetir a recusa não gera outra notificação.
+    """
+    from app import analise_cadastro
+
     usuario = db.query(Usuario).filter(Usuario.id == usuario_id).first()
-    
     if not usuario:
         raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    if usuario.perfil_aprovado is True:
+        raise HTTPException(status_code=400, detail="Este cadastro já foi aprovado.")
 
-    bloqueios = _historico_que_impede_exclusao(db, usuario)
-    if bloqueios:
-        raise HTTPException(
-            status_code=409,
-            detail="Não dá para recusar: este cadastro já tem histórico no app (" + ", ".join(bloqueios) + ")."
-        )
+    try:
+        recusou_agora = analise_cadastro.recusar(db, usuario, admin.id)
+    except Exception:
+        logger.exception("[admin] falha ao recusar o cadastro %s", usuario_id)
+        raise HTTPException(status_code=500, detail="Não foi possível registrar a recusa. Tente de novo.")
 
-    # Remove primeiro o que pertence só ao cadastro (fotos, portfólio, notificações...);
-    # sem isso o Postgres recusa apagar o usuário por causa das chaves estrangeiras.
-    _apagar_dados_do_cadastro(db, usuario)
-    db.delete(usuario)
-    db.commit()
-
-    return {"status": "rejeitado", "usuario_id": usuario_id}
-
-
-# Linhas que pertencem só ao cadastro e podem sair junto com ele: (tabela, coluna -> usuarios.id).
-_DADOS_DO_CADASTRO = {
-    ("fotos", "usuario_id"),
-    ("notificacoes", "usuario_id"),
-    ("notificacoes_barbeiro", "barbeiro_id"),
-    ("tokens_recuperacao", "usuario_id"),
-    ("disponibilidades", "usuario_id"),
-    ("radar_freelancer", "freelancer_id"),
-    ("request_views", "freelancer_id"),
-    ("favoritos", "usuario_id"),
-    ("favoritos", "favorito_id"),
-    ("precos_customizados", "barbeiro_id"),
-    ("configuracoes_repasse_usuarios", "usuario_id"),
-    ("contas_pagamento_usuarios", "usuario_id"),
-    ("carteiras", "barbeiro_id"),  # só sai se não tiver movimentação (historico_movimentacoes bloqueia)
-    ("freelancers", "usuario_id"),  # portfólio/especialidades saem junto; avaliações/comissões bloqueiam
-    ("mensagens_suporte", "remetente_id"),  # conversa com o ADM não impede recusar o cadastro
-    ("chamados_suporte", "usuario_id"),
-}
-_FILHOS_DO_FREELANCER = {"portfolio_freelancer", "especialidades_freelancer"}
-# Campos preenchidos pelo próprio ADM ao decidir algo; não são histórico do usuário recusado.
-_CAMPOS_DO_ADM = {"revisada_por_admin_id", "decidido_por_id", "atualizado_por_id"}
-
-_NOMES_HISTORICO = {
-    "chamados": "atendimentos", "agendamentos_ativos": "atendimentos", "cortes": "atendimentos",
-    "avaliacoes": "avaliações", "avaliacoes_freelancer": "avaliações", "avaliacoes_barbearia": "avaliações",
-    "fechamentos_diarios_freelancer": "pagamentos diários", "historico_movimentacoes": "movimentações financeiras",
-    "transacoes_financeiras": "transações", "saques": "saques", "comissoes": "comissões",
-    "barbearias": "barbearia cadastrada", "mensagens_chat": "mensagens",
-}
-
-
-def _fks_para(tabela_alvo: str):
-    from app.database import Base
-    for tabela in Base.metadata.sorted_tables:
-        for coluna in tabela.columns:
-            for fk in coluna.foreign_keys:
-                if fk.column.table.name == tabela_alvo and fk.column.name == "id":
-                    yield tabela, coluna
-
-
-def _historico_que_impede_exclusao(db: Session, usuario: Usuario):
-    """Tabelas com registros reais do usuário (atendimentos, pagamentos, avaliações...)."""
-    from sqlalchemy import select
-    achados = set()
-    for tabela, coluna in _fks_para("usuarios"):
-        if (tabela.name, coluna.name) in _DADOS_DO_CADASTRO or coluna.name in _CAMPOS_DO_ADM:
-            continue
-        if db.execute(select(func.count()).select_from(tabela).where(coluna == usuario.id)).scalar():
-            achados.add(_NOMES_HISTORICO.get(tabela.name, tabela.name))
-
-    ids_freelancer = [f.id for f in db.query(Freelancer).filter(Freelancer.usuario_id == usuario.id).all()]
-    if ids_freelancer:
-        for tabela, coluna in _fks_para("freelancers"):
-            if tabela.name in _FILHOS_DO_FREELANCER:
-                continue
-            if db.execute(select(func.count()).select_from(tabela).where(coluna.in_(ids_freelancer))).scalar():
-                achados.add(_NOMES_HISTORICO.get(tabela.name, tabela.name))
-    return sorted(achados)
-
-
-def _apagar_dados_do_cadastro(db: Session, usuario: Usuario):
-    # Inclui as respostas do ADM, cujo remetente_id não é o usuário apagado.
-    ids_chamados = [c.id for c in db.query(ChamadoSuporte).filter(ChamadoSuporte.usuario_id == usuario.id).all()]
-    if ids_chamados:
-        db.query(MensagemSuporte).filter(MensagemSuporte.chamado_suporte_id.in_(ids_chamados)).delete(synchronize_session=False)
-    ids_freelancer = [f.id for f in db.query(Freelancer).filter(Freelancer.usuario_id == usuario.id).all()]
-    if ids_freelancer:
-        for tabela, coluna in _fks_para("freelancers"):
-            if tabela.name in _FILHOS_DO_FREELANCER:
-                db.execute(tabela.delete().where(coluna.in_(ids_freelancer)))
-    # freelancers por último, depois dos filhos
-    for tabela, coluna in sorted(_fks_para("usuarios"), key=lambda tc: tc[0].name == "freelancers"):
-        if (tabela.name, coluna.name) in _DADOS_DO_CADASTRO:
-            db.execute(tabela.delete().where(coluna == usuario.id))
-    db.flush()
+    return {
+        "status": "rejeitado",
+        "usuario_id": usuario.id,
+        "status_analise": analise_cadastro.status_analise(usuario),
+        "recusado_em": _iso(usuario.perfil_recusado_em),
+        "ja_estava_recusado": not recusou_agora,
+    }
 
 @router.get("/api/buscar")
 def buscar_usuario(
@@ -570,6 +508,10 @@ def listar_por_tipo(
         query = query.filter(or_(Usuario.perfil_aprovado == False, Usuario.perfil_aprovado.is_(None)))  # noqa: E712
         # cadastro rápido ainda sem fotos/documentos: não está pronto para análise
         query = query.filter(or_(Usuario.cadastro_pendente == False, Usuario.cadastro_pendente.is_(None)))  # noqa: E712
+        query = query.filter(Usuario.perfil_recusado_em.is_(None))  # recusado tem lista própria
+    elif situacao == "recusado":
+        query = query.filter(Usuario.perfil_recusado_em.isnot(None),
+                             or_(Usuario.perfil_aprovado == False, Usuario.perfil_aprovado.is_(None)))  # noqa: E712
     elif situacao == "aprovado":
         query = query.filter(Usuario.perfil_aprovado == True)  # noqa: E712
 
@@ -583,6 +525,8 @@ def listar_por_tipo(
 
     if situacao == "pendente":
         query = query.order_by(Usuario.criado_em)
+    elif situacao == "recusado":
+        query = query.order_by(Usuario.perfil_recusado_em.desc())
     else:
         query = query.order_by(Usuario.nome)
 
@@ -597,6 +541,8 @@ def listar_por_tipo(
             "aprovado": bool(u.perfil_aprovado),
             "cadastro_incompleto": bool(u.cadastro_pendente),
             "criado_em": _iso(u.criado_em),
+            "recusado": u.perfil_aprovado is not True and u.perfil_recusado_em is not None,
+            "recusado_em": _iso(u.perfil_recusado_em),
         }
         if tipo == "barbeiro":
             item["tempo_experiencia"] = u.tempo_experiencia
@@ -1300,6 +1246,7 @@ _DASHBOARD_HTML = r"""
                     <div class="rows" id="menuSecao">
                         ${linha('🆕', 'NOVOS FREELANCERS', 'Pendentes de análise', "ir('lista', {tipo:'barbeiro', situacao:'pendente'})", '<span id="qtdNovos"></span>')}
                         ${linha('👤', 'FREELANCERS CADASTRADOS', 'Freelancers aprovados', "ir('lista', {tipo:'barbeiro', situacao:'aprovado'})")}
+                        ${linha('🚫', 'FREELANCERS RECUSADOS', 'Cadastros não aprovados', "ir('lista', {tipo:'barbeiro', situacao:'recusado'})")}
                         ${linha('💬', 'AVALIAÇÕES / RECLAMAÇÕES', '', "ir('avaliacoesMenu', {alvo:'freelancer'})")}
                         ${linha('💰', 'PAGAMENTOS', '', "ir('pagamentos')")}
                     </div>`;
@@ -1320,13 +1267,15 @@ _DASHBOARD_HTML = r"""
                 const verPerfil = `<div class="acoes"><button class="btn btn-laranja" onclick="ir('perfil', {id:${u.id}})">VER PERFIL</button></div>`;
                 const status = u.aprovado
                     ? '<p class="status-ok">🟢 Aprovado</p>'
-                    : '<p class="status-pendente">🟠 Pendente de análise</p>';
+                    : u.recusado
+                        ? `<p class="status-ruim">🔴 RECUSADO em ${dataHoraBR(u.recusado_em)}</p>`
+                        : '<p class="status-pendente">🟠 Pendente de análise</p>';
 
                 if (u.tipo === 'barbeiro') {
                     const exp = u.tempo_experiencia ? `🕒 ${esc(u.tempo_experiencia)} de profissão` : '🕒 Tempo de profissão não informado';
                     const fotos = u.aprovado ? '' : `<p>📷 ${u.qtd_fotos} foto${u.qtd_fotos === 1 ? '' : 's'} dos trabalhos</p>`;
                     const cadastro = u.aprovado ? '' : `<p>📅 Cadastro: ${dataBR(u.criado_em)}</p>`;
-                    const statusFreelancer = u.aprovado ? status : '<p class="status-pendente">🟠 EM ANÁLISE</p>';
+                    const statusFreelancer = (u.aprovado || u.recusado) ? status : '<p class="status-pendente">🟠 EM ANÁLISE</p>';
                     return `<div class="item"><h3>${esc(u.nome)}</h3><p>📧 ${esc(u.email)}</p><p>${exp}</p>${fotos}${cadastro}${statusFreelancer}${verPerfil}</div>`;
                 }
                 if (u.tipo === 'barbearia') {
@@ -1340,6 +1289,7 @@ _DASHBOARD_HTML = r"""
 
             const TITULOS_LISTA = {
                 'barbeiro:pendente': ['🆕 NOVOS FREELANCERS', n => `${n} pendente${n === 1 ? '' : 's'} de análise`, 'Nenhum freelancer aguardando análise.'],
+                'barbeiro:recusado': ['🚫 FREELANCERS RECUSADOS', n => `${n} cadastro${n === 1 ? '' : 's'} recusado${n === 1 ? '' : 's'}`, 'Nenhum cadastro recusado.'],
                 'barbeiro:aprovado': ['👤 FREELANCERS CADASTRADOS', n => `${n} freelancer${n === 1 ? '' : 's'} aprovado${n === 1 ? '' : 's'}`, 'Nenhum freelancer aprovado.'],
                 'barbearia:pendente': ['🆕 PROPRIETÁRIOS PENDENTES', n => `${n} pendente${n === 1 ? '' : 's'} de análise`, 'Nenhum proprietário pendente.'],
                 'barbearia:aprovado': ['🏪 PROPRIETÁRIOS CADASTRADOS', n => `${n} proprietário${n === 1 ? '' : 's'}`, 'Nenhum proprietário cadastrado.'],
@@ -1429,17 +1379,25 @@ _DASHBOARD_HTML = r"""
                 try { u = await api(`/usuario/${p.id}`); }
                 catch (err) { app.innerHTML = topo('PERFIL') + erroHtml(err); return; }
 
-                const pendente = !u.aprovado;
+                const recusado = u.status_analise === 'RECUSADO';
+                const pendente = !u.aprovado && !recusado;
                 const contato = campo('E-MAIL', esc(u.email)) + campo('TELEFONE', esc(u.telefone || 'Sem telefone'));
-                const decisao = pendente ? `
+                // Recusado: o ADM ainda pode mudar de ideia e aprovar; recusar de novo não faz sentido.
+                const decisao = (pendente || recusado) ? `
                     <div class="decisao">
                         <button class="btn btn-verde" onclick="aprovar(${u.id})">APROVAR</button>
-                        <button class="btn btn-vermelho" onclick="rejeitar(${u.id})">RECUSAR</button>
+                        ${recusado ? '' : `<button class="btn btn-vermelho" onclick="rejeitar(${u.id})">RECUSAR</button>`}
                     </div>` : '';
+                const NOMES_EVENTO = { RECUSADO: '🔴 Recusado', NOVA_ANALISE: '🔁 Pediu nova análise', APROVADO: '🟢 Aprovado' };
+                const historicoAnalise = (u.historico_analise || []).length ? `
+                    <div class="secao"><div class="secao-titulo">🗂️ HISTÓRICO DA ANÁLISE</div><div class="item">
+                        ${u.historico_analise.map(h => `<p>${NOMES_EVENTO[h.evento] || esc(h.evento)} · ${dataHoraBR(h.criado_em)}</p>`).join('')}
+                    </div></div>` : '';
+                const statusRecusado = `<span class="status-ruim">🔴 RECUSADO em ${dataHoraBR(u.recusado_em)}</span>`;
                 let corpo = '';
 
                 if (u.tipo === 'barbeiro') {
-                    const status = pendente
+                    const status = recusado ? statusRecusado : pendente
                         ? '<span class="status-pendente">🟠 EM ANÁLISE</span>'
                         : '<span class="status-ok">🟢 FREELANCER CADASTRADO</span>';
                     const fotos = (u.portfolio || []).filter(f => f && f.url);
@@ -1453,6 +1411,7 @@ _DASHBOARD_HTML = r"""
                         </div>
                         ${fotos.length ? blocoFotos(`📷 FOTOS DOS TRABALHOS (${fotos.length})`, 'pf-' + u.id, fotos, []) : '<div class="secao"><div class="secao-titulo">📷 FOTOS DOS TRABALHOS</div><div class="item"><p>Nenhuma foto enviada.</p></div></div>'}
                         ${blocoDocumentos(u)}
+                        ${historicoAnalise}
                         ${decisao}`;
                 } else if (u.tipo === 'barbearia') {
                     const b = u.barbearia;
@@ -1463,6 +1422,7 @@ _DASHBOARD_HTML = r"""
                             ${b ? campo('CADEIRAS', `🪑 ${b.cadeiras} cadeira${b.cadeiras === 1 ? '' : 's'} cadastrada${b.cadeiras === 1 ? '' : 's'}`) : ''}
                             ${campo('DATA DA CONTRATAÇÃO', b && b.data_contratacao ? dataBR(b.data_contratacao) : '—')}
                             ${pendente ? campo('STATUS', '<span class="status-pendente">🟠 PENDENTE DE ANÁLISE</span>') : ''}
+                            ${recusado ? campo('STATUS', statusRecusado) : ''}
                             ${b && b.endereco ? campo('ENDEREÇO', esc(b.endereco)) : ''}
                             ${contato}
                             ${campo('CADASTRO', dataBR(u.criado_em))}
@@ -1477,7 +1437,9 @@ _DASHBOARD_HTML = r"""
                             ${contato}
                             ${campo('CADASTRO', dataBR(u.criado_em))}
                             ${pendente ? campo('STATUS', '<span class="status-pendente">🟠 PENDENTE</span>') : ''}
+                            ${recusado ? campo('STATUS', statusRecusado) : ''}
                         </div>
+                        ${historicoAnalise}
                         ${decisao}`;
                 }
                 app.innerHTML = topo(u.tipo === 'barbearia' ? 'PROPRIETÁRIO' : u.tipo === 'barbeiro' ? 'FREELANCER' : 'CLIENTE') + corpo;
@@ -1495,10 +1457,10 @@ _DASHBOARD_HTML = r"""
             }
 
             async function rejeitar(usuarioId) {
-                if (!confirm('Confirmar recusa?')) return;
+                if (!confirm('Confirmar recusa? O cadastro fica como RECUSADO (nada é apagado) e o freelancer recebe uma notificação no app.')) return;
                 try {
-                    await api(`/rejeitar/${usuarioId}`, { method: 'POST' });
-                    alert('❌ Cadastro recusado.');
+                    const r = await api(`/rejeitar/${usuarioId}`, { method: 'POST' });
+                    alert(r && r.ja_estava_recusado ? 'Este cadastro já estava recusado.' : '❌ Cadastro recusado. O freelancer foi notificado.');
                     voltar();
                 } catch (err) {
                     if (err.message !== 'sessao') alert('❌ Erro ao recusar: ' + err.message);

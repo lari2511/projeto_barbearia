@@ -1345,6 +1345,12 @@ async def listar_cadeiras_acionadas_ativas(
     """
     _expirar_vagas_vencidas(db)
 
+    # Cadastro RECUSADO pelo ADM não vê vagas até uma nova aprovação (em análise continua vendo).
+    if current_user.tipo == "barbeiro":
+        from app.analise_cadastro import freelancer_recusado
+        if freelancer_recusado(db, current_user.id):
+            return []
+
     vagas = db.query(CadeiraAcionada).filter(
         CadeiraAcionada.status == "disponivel"
     ).order_by(CadeiraAcionada.criado_em.desc()).all()
@@ -1589,7 +1595,9 @@ def freelancer_aprovado(db: Session, usuario_id: int) -> bool:
 def exigir_freelancer_aprovado(db: Session, usuario_id: int) -> None:
     """Pendente / em análise, reprovado ou bloqueado pelo ADM: não se candidata nem confirma diária."""
     if not freelancer_aprovado(db, usuario_id):
-        raise HTTPException(status_code=403, detail=MENSAGEM_PERFIL_EM_ANALISE)
+        from app.analise_cadastro import MENSAGEM_PERFIL_RECUSADO, freelancer_recusado
+        detalhe = MENSAGEM_PERFIL_RECUSADO if freelancer_recusado(db, usuario_id) else MENSAGEM_PERFIL_EM_ANALISE
+        raise HTTPException(status_code=403, detail=detalhe)
 
 
 def validar_candidatura(db: Session, current_user: Usuario, vaga_id: int):

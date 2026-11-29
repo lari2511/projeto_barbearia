@@ -12,7 +12,7 @@ from sqlalchemy import and_
 from typing import List
 from datetime import datetime
 
-from . import models, schemas
+from . import analise_cadastro, models, schemas
 from .database import get_db
 from .routes import get_current_user, oauth2_scheme
 import os
@@ -138,6 +138,9 @@ def get_perfil_completo(db: Session = Depends(get_db), usuario = Depends(get_cur
         "email_verificado": usuario.email_verificado,
         "documento_verificado": usuario.documento_verificado,
         "perfil_aprovado": usuario.perfil_aprovado,
+        # EM_ANALISE | APROVADO | RECUSADO (app/analise_cadastro.py)
+        "status_analise": analise_cadastro.status_analise(usuario),
+        "perfil_recusado_em": usuario.perfil_recusado_em,
         "disponivel": usuario.disponivel,
         "online_regiao": usuario.online_regiao,
         "presente_em_local": usuario.presente_em_local,
@@ -150,6 +153,25 @@ def get_perfil_completo(db: Session = Depends(get_db), usuario = Depends(get_cur
         "pode_receber_chamado_agora": bool(usuario.presente_em_local and usuario.barbearia_atual_id),
         "criado_em": usuario.criado_em
     }
+
+@router.post("/usuarios/me/solicitar-nova-analise")
+def solicitar_nova_analise(
+    db: Session = Depends(get_db),
+    usuario = Depends(get_current_user)
+):
+    """Freelancer RECUSADO pede nova análise: volta para EM ANÁLISE (a recusa fica no histórico)."""
+    u = db.query(models.Usuario).filter(models.Usuario.id == usuario.id).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Usuário não encontrado")
+    status_atual = analise_cadastro.status_analise(u)
+    if status_atual != analise_cadastro.RECUSADO:
+        if status_atual == analise_cadastro.EM_ANALISE:
+            return {"status_analise": status_atual, "mensagem": "Seu cadastro já está em análise."}
+        raise HTTPException(status_code=400, detail="Seu cadastro já está aprovado.")
+    analise_cadastro.solicitar_nova_analise(db, u)
+    return {"status_analise": analise_cadastro.status_analise(u),
+            "mensagem": "Pronto! Seu cadastro voltou para análise do BarberMove."}
+
 
 @router.post("/upload/imagem")
 def upload_imagem(

@@ -262,7 +262,7 @@ def chaves_estrangeiras():
     engine.dispose()
 
 
-def test_recusar_cadastro_com_conversa_apaga_tudo(http, pessoas, chaves_estrangeiras):
+def test_recusar_cadastro_com_conversa_preserva_tudo(http, pessoas, chaves_estrangeiras):
     uid, h = _criar("barbeiro", "pendente@t.com", aprovado=False)
     _, h_adm = pessoas["adm"]
     _enviar(http, h, "Quando sai minha análise?")
@@ -274,9 +274,11 @@ def test_recusar_cadastro_com_conversa_apaga_tudo(http, pessoas, chaves_estrange
 
     db = SessionLocal()
     try:
-        assert db.query(models.Usuario).filter(models.Usuario.id == uid).first() is None
-        assert db.query(models.ChamadoSuporte).count() == 0
-        assert db.query(models.MensagemSuporte).count() == 0
+        # Recusar não apaga mais o cadastro (29/11): fica RECUSADO e a conversa continua.
+        u = db.query(models.Usuario).filter(models.Usuario.id == uid).first()
+        assert u is not None and u.perfil_recusado_em is not None
+        assert db.query(models.ChamadoSuporte).count() == 1
+        assert db.query(models.MensagemSuporte).count() == 2
     finally:
         db.close()
 

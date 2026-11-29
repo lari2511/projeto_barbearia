@@ -216,6 +216,27 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
     return fim - agoraMs + pausaAtualMs;
   }, [agoraMs, isPaused, pausadoEmMs, parseDataServidorUTC]);
 
+  const [pedindoNovaAnalise, setPedindoNovaAnalise] = useState(false);
+  const carregarPerfilRef = useRef(null);
+  const solicitarNovaAnalise = useCallback(async () => {
+    if (!token || pedindoNovaAnalise) return;
+    setPedindoNovaAnalise(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/usuarios/me/solicitar-nova-analise`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.detail || 'Não foi possível enviar agora.');
+      notify?.(data?.mensagem || 'Seu cadastro voltou para análise.', 'success');
+      await carregarPerfilRef.current?.();
+    } catch (e) {
+      notify?.(e?.message || 'Não foi possível enviar agora.', 'error');
+    } finally {
+      setPedindoNovaAnalise(false);
+    }
+  }, [token, API_URL, notify, pedindoNovaAnalise]);
+
   const carregarPerfil = useCallback(async () => {
     if (!token) return;
     try {
@@ -229,6 +250,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
       // sem bloqueio de UX por falha pontual
     }
   }, [token, API_URL]);
+  carregarPerfilRef.current = carregarPerfil;
 
   const handleStatusAtualizado = useCallback((novoPerfil) => {
     if (!novoPerfil || typeof novoPerfil !== 'object') return;
@@ -1172,6 +1194,8 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   // Só freelancer aprovado pelo ADM se candidata (o backend também recusa). O perfil é
   // recarregado a cada 8 s: quando o ADM aprovar, libera sozinho.
   const perfilEmAnalise = perfil?.perfil_aprovado === false;
+  // Recusado pelo ADM (continua travado como em análise; o backend também esconde as vagas).
+  const perfilRecusado = perfilEmAnalise && perfil?.status_analise === 'RECUSADO';
   const saldoCarteiraAtual = Number(ganhos?.saldo_carteira || 0);
   const historicoChamados = chamados.filter((c) => ['concluido', 'concluído', 'cancelado'].includes((c.status || '').toLowerCase()));
   const filaEspera = chamados
@@ -1276,12 +1300,29 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
 
               <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} perfilEmAnalise={perfilEmAnalise} />
 
-              {perfilEmAnalise && (
+              {perfilEmAnalise && !perfilRecusado && (
                 <div data-testid="aviso-perfil-em-analise" className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
                   <p className="text-sm font-black text-amber-300">⏳ Perfil em análise</p>
                   <p className="mt-1 text-xs leading-relaxed text-amber-50/90">
                     Seu perfil ainda está em análise. Você poderá se candidatar às vagas assim que for aprovado pelo BarberMove.
                   </p>
+                </div>
+              )}
+
+              {perfilRecusado && (
+                <div data-testid="aviso-perfil-recusado" className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4">
+                  <p className="text-sm font-black text-red-300">Cadastro não aprovado neste momento</p>
+                  <p className="mt-1 text-xs leading-relaxed text-red-50/90">
+                    Continue praticando e aperfeiçoando suas técnicas. Quando quiser, atualize seu perfil e fotos e peça uma nova análise. As vagas voltam a aparecer depois de uma nova aprovação.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={solicitarNovaAnalise}
+                    disabled={pedindoNovaAnalise}
+                    className="mt-3 w-full rounded-xl bg-orange-500 px-3 py-2 text-sm font-black text-black disabled:opacity-60"
+                  >
+                    {pedindoNovaAnalise ? 'Enviando...' : 'Solicitar nova análise'}
+                  </button>
                 </div>
               )}
 
@@ -1379,12 +1420,29 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
             <div className="p-4 space-y-3">
               <h2 className="text-xs font-black text-zinc-500 uppercase tracking-widest">Chamados</h2>
 
-              {perfilEmAnalise && (
+              {perfilEmAnalise && !perfilRecusado && (
                 <div data-testid="aviso-perfil-em-analise" className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
                   <p className="text-sm font-black text-amber-300">⏳ Perfil em análise</p>
                   <p className="mt-1 text-xs leading-relaxed text-amber-50/90">
                     Seu perfil ainda está em análise. Você poderá se candidatar às vagas assim que for aprovado pelo BarberMove.
                   </p>
+                </div>
+              )}
+
+              {perfilRecusado && (
+                <div data-testid="aviso-perfil-recusado" className="rounded-2xl border border-red-500/40 bg-red-500/10 p-4">
+                  <p className="text-sm font-black text-red-300">Cadastro não aprovado neste momento</p>
+                  <p className="mt-1 text-xs leading-relaxed text-red-50/90">
+                    Continue praticando e aperfeiçoando suas técnicas. Quando quiser, atualize seu perfil e fotos e peça uma nova análise. As vagas voltam a aparecer depois de uma nova aprovação.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={solicitarNovaAnalise}
+                    disabled={pedindoNovaAnalise}
+                    className="mt-3 w-full rounded-xl bg-orange-500 px-3 py-2 text-sm font-black text-black disabled:opacity-60"
+                  >
+                    {pedindoNovaAnalise ? 'Enviando...' : 'Solicitar nova análise'}
+                  </button>
                 </div>
               )}
 
@@ -1980,7 +2038,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
                       <p className="text-xs font-bold text-white truncate">{n.titulo}</p>
                       {!n.lido && <span className="shrink-0 h-2 w-2 rounded-full bg-orange-400" />}
                     </div>
-                    <p className="text-[11px] text-zinc-400">{n.mensagem}</p>
+                    <p className="text-[11px] text-zinc-400 whitespace-pre-line">{n.mensagem}</p>
                   </button>
                 ))
               )}

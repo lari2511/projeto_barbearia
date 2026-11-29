@@ -400,6 +400,7 @@ export function TelaPerfilUsuario({
   const [tempoSelecionado, setTempoSelecionado] = useState('');
   const [salvandoTempo, setSalvandoTempo] = useState(false);
   const [perfilEmAnalise, setPerfilEmAnalise] = useState(false);
+  const [perfilRecusado, setPerfilRecusado] = useState(false);
   const [atendimentosPendentes, setAtendimentosPendentes] = useState(0);
   const [barbeariaPresencaId, setBarbeariaPresencaId] = useState('');
   const [barbeariasDisponiveis, setBarbeariasDisponiveis] = useState([]);
@@ -525,6 +526,7 @@ export function TelaPerfilUsuario({
           setTempoExperiencia(data?.tempo_experiencia || '');
           setTempoSelecionado(data?.tempo_experiencia || '');
           setPerfilEmAnalise(data?.perfil_aprovado === false);
+          setPerfilRecusado(data?.perfil_aprovado === false && data?.status_analise === 'RECUSADO');
           if (data?.presente_em_local && data?.barbearia_atual_id) {
             setBarberStatus('presente');
             setBarbeariaPresencaId(String(data.barbearia_atual_id));
@@ -1634,7 +1636,12 @@ export function TelaPerfilUsuario({
             {perfilTipo === 'barbeiro' && tempoExperiencia && (
               <p className="text-xs text-zinc-400 mt-1">{tempoExperiencia} de experiência</p>
             )}
-            {perfilTipo === 'barbeiro' && perfilEmAnalise && (
+            {perfilTipo === 'barbeiro' && perfilRecusado && (
+              <p className="text-xs font-bold text-red-400 mt-1">
+                🔴 Cadastro não aprovado neste momento. Atualize seu perfil e fotos e peça uma nova análise no Início.
+              </p>
+            )}
+            {perfilTipo === 'barbeiro' && perfilEmAnalise && !perfilRecusado && (
               <p className="text-xs font-bold text-orange-400 mt-1">
                 🟠 Cadastro em análise. Você aparece para clientes e barbearias depois da aprovação do ADM.
               </p>

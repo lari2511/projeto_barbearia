@@ -105,6 +105,9 @@ class Usuario(Base):
     foto_perfil = Column(String, nullable=True)
     perfil_aprovado = Column(Boolean, default=False)  # Admin deve aprovar para ativar
     perfil_aprovado_em = Column(DateTime, nullable=True)
+    # Recusa do ADM (UTC). Preenchido = status RECUSADO; volta a None quando o freelancer
+    # pede nova análise. Cada decisão fica em historico_analise_cadastro.
+    perfil_recusado_em = Column(DateTime, nullable=True)
     disponivel = Column(Boolean, default=False)  # Barbeiro está disponível para chamados
     ocupado_ate = Column(DateTime, nullable=True, index=True)  # ✅ Timestamp de quando o barbeiro estará livre (liberação automática)
     em_atendimento = Column(Boolean, default=False)  # Barbeiro está atualmente em atendimento
@@ -683,6 +686,17 @@ class AvaliacaoBarbearia(Base):
     avaliador = relationship("Usuario", foreign_keys=[avaliador_id])
     chamado = relationship("Chamado")
     admin_revisor = relationship("Usuario", foreign_keys=[revisada_por_admin_id])
+class HistoricoAnaliseCadastro(Base):
+    """Linha do tempo da análise do cadastro pelo ADM: RECUSADO, NOVA_ANALISE, APROVADO."""
+    __tablename__ = "historico_analise_cadastro"
+
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
+    evento = Column(String(20), nullable=False)
+    admin_id = Column(Integer, nullable=True)  # quem decidiu (None no pedido de nova análise)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class Notificacao(Base):
     """Notificações do sistema para usuários"""
     __tablename__ = "notificacoes"
