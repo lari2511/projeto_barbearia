@@ -254,9 +254,20 @@ footer { border-top: 1px solid var(--linha); padding: 28px 0 36px; font-size: 15
 footer nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 10px; }
 footer p { margin: 0; }
 
+/* Celular e tablet: as opções ficam à vista, como botões abaixo do nome (sem menu escondido). */
 @media (max-width: 1020px) {
-  .menu { display: none; }
-  .menu-movel { display: block; }
+  header .largura { flex-wrap: wrap; padding-top: 12px; padding-bottom: 12px; row-gap: 10px; }
+  .marca { width: 100%; text-align: center; }
+  .menu { width: 100%; justify-content: center; gap: 8px; }
+  .menu a {
+    font-size: 14px; padding: 8px 12px; border: 1px solid var(--linha); border-radius: 999px;
+    background: #fff; color: var(--navy); line-height: 1.2;
+  }
+  .menu a:hover, .menu a[aria-current="page"] {
+    box-shadow: none; background: var(--navy); color: #fff; border-color: var(--navy);
+  }
+  .menu .menu-app { width: 100%; text-align: center; padding: 12px 14px; border-radius: 10px; font-size: 15px; }
+  .menu-movel { display: none; }
 }
 @media (max-width: 760px) {
   .largura { padding: 0 16px; }
