@@ -2230,7 +2230,8 @@ async def confirmar_diaria(
     """
     Freelancer selecionado CONFIRMA a diaria. Revalida a vaga, impede duas diarias confirmadas no
     mesmo dia, consome o credito de R$ 3,00 da candidatura (se houver) e avisa o dono.
-    CONFIRMADO nao e PRESENTE: a presenca segue o fluxo de chegada de sempre.
+    Desde 29/11/2026 a confirmacao final deixa o freelancer PRESENTE na barbearia da vaga
+    (vagas.iniciar_presenca_da_diaria) e libera as duas avaliacoes da diaria.
     """
     from app import vagas_selecao as sel
     from app.cobrancas import candidatura_vaga
@@ -2238,8 +2239,9 @@ async def confirmar_diaria(
 
     _expirar_vagas_vencidas(db)
     vaga = _vaga_selecionada_do_freelancer(db, current_user, vaga_id)
-    if vaga.status == STATUS_AGUARDANDO_DESBLOQUEIO:
-        return _serializar_cadeira_acionada(vaga)  # ja confirmada (clique repetido)
+    if vaga.status in (STATUS_AGUARDANDO_DESBLOQUEIO, STATUS_OCUPADA):
+        # ja confirmada (clique repetido); com a cadeira livre a confirmacao ja deixou a vaga ocupada
+        return _serializar_cadeira_acionada(vaga)
     exigir_freelancer_aprovado(db, current_user.id)
     if vaga.status != STATUS_AGUARDANDO_CONFIRMACAO:
         raise HTTPException(status_code=409, detail="Esta vaga nao esta mais disponivel para confirmacao")
@@ -2252,6 +2254,8 @@ async def confirmar_diaria(
             status_code=409,
             detail=f"Você já confirmou uma diária neste dia ({nome}). Recuse esta seleção ou desista da outra diária.",
         )
+    from app.vagas import iniciar_presenca_da_diaria, validar_presenca_da_diaria
+    validar_presenca_da_diaria(db, current_user, vaga)
 
     travar_barbearia(db, vaga.barbearia_id)
     atualizado = db.query(CadeiraAcionada).filter(
@@ -2276,6 +2280,8 @@ async def confirmar_diaria(
     except HTTPException:
         db.rollback()
         raise
+    # PRESENTE na barbearia da vaga, na mesma transacao da confirmacao.
+    iniciar_presenca_da_diaria(db, current_user, vaga)
     # Os demais candidatos ficam com o credito livre.
     candidatura_vaga.liberar_creditos_da_vaga(
         db, vaga.id, "Proprietário escolheu outro freelancer", exceto_freelancer_id=current_user.id
@@ -2303,8 +2309,8 @@ async def confirmar_diaria(
         db.add(Notificacao(
             usuario_id=barbearia.usuario_id,
             titulo="Diária confirmada pelo freelancer ✅",
-            mensagem=(f"{current_user.nome} confirmou a diária de {sel.texto_dia(vaga)}. "
-                      "Combine a chegada pelo chat da vaga."),
+            mensagem=(f"{current_user.nome} confirmou a diária de {sel.texto_dia(vaga)} e já aparece como "
+                      "PRESENTE na sua barbearia. A opção AVALIAR FREELANCER já está liberada."),
             tipo="vaga_confirmada",
             referencia_id=vaga.id,
         ))
@@ -2322,6 +2328,9 @@ async def confirmar_diaria(
         vaga=_serializar_cadeira_acionada(vaga),
         accepted_by="freelancer_confirmou",
     )
+    from app.routes_freelancer_status import _broadcast_status
+    db.refresh(current_user)
+    _broadcast_status(current_user)
     return _serializar_cadeira_acionada(vaga)
 
 

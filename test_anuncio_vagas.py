@@ -506,8 +506,8 @@ def test_selecao_libera_chat_so_para_os_dois_e_nao_desbloqueia(http):
     db = SessionLocal()
     try:
         fre = db.query(models.Usuario).filter(models.Usuario.id == escolhido[0]).first()
-        assert not fre.presente_em_local  # status do freelancer só muda no desbloqueio
-        assert fre.barbearia_atual_id is None
+        # Diária confirmada (29/11/2026): PRESENTE na barbearia; a cadeira bloqueada espera o desbloqueio.
+        assert fre.presente_em_local and fre.barbearia_atual_id == loja["id"]
     finally:
         db.close()
 

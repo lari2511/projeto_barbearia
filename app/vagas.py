@@ -20,6 +20,7 @@ from app.models import (
     Cadeira,
     CadeiraAcionada,
     CadeiraContratada,
+    Chamado,
     Notificacao,
     StatusCadeira,
     Usuario,
@@ -124,6 +125,50 @@ def concluir_chegada_por_presenca(db: Session, freelancer: Usuario, barbearia_id
         aplicar_freelancer_na_cadeira(db, vaga, freelancer.id)
         return vaga
     return None
+
+
+def validar_presenca_da_diaria(db: Session, freelancer: Usuario, vaga: CadeiraAcionada) -> None:
+    """
+    Antes de confirmar: a confirmação deixa o freelancer PRESENTE na barbearia da vaga. Nunca em
+    duas barbearias ao mesmo tempo e sem largar cliente: com atendimento em aberto em outro lugar,
+    a confirmação é recusada (nada muda). Presença limpa em outra barbearia é trocada pela da vaga.
+    """
+    from app.routes_freelancer_status import STATUS_CHAMADO_ATIVO
+
+    em_aberto = db.query(Chamado).filter(
+        Chamado.barbeiro_id == freelancer.id,
+        Chamado.status.in_(STATUS_CHAMADO_ATIVO),
+        Chamado.barbearia_id != vaga.barbearia_id,
+    ).first()
+    if em_aberto:
+        raise HTTPException(
+            status_code=409,
+            detail="Você tem atendimento em andamento em outra barbearia. Conclua os atendimentos "
+                   "antes de confirmar esta diária.",
+        )
+
+
+def iniciar_presenca_da_diaria(db: Session, freelancer: Usuario, vaga: CadeiraAcionada) -> None:
+    """
+    Confirmação final da diária: PRESENTE na barbearia da vaga (estivesse online ou offline),
+    vinculado à conexão da diária. Cadeira livre já fica com ele; bloqueada segue o desbloqueio do
+    dono. Não faz commit (mesma transação da confirmação).
+    """
+    from app.conexoes_diaria import registrar_presenca
+    from app.routes_freelancer_status import liberar_cadeira_do_freelancer
+
+    if freelancer.presente_em_local and freelancer.barbearia_atual_id and freelancer.barbearia_atual_id != vaga.barbearia_id:
+        liberar_cadeira_do_freelancer(db, freelancer.id, freelancer.barbearia_atual_id)
+    ja_estava_aqui = bool(freelancer.presente_em_local and freelancer.barbearia_atual_id == vaga.barbearia_id)
+    freelancer.presente_em_local = True
+    freelancer.online_regiao = False
+    freelancer.disponivel = True
+    freelancer.barbearia_atual_id = vaga.barbearia_id
+    if not ja_estava_aqui or freelancer.horario_chegada is None:
+        freelancer.horario_chegada = datetime.utcnow()
+    freelancer.saida_pendente = None
+    registrar_presenca(db, vaga, freelancer.id)
+    concluir_chegada_por_presenca(db, freelancer, vaga.barbearia_id)
 
 
 def cadeira_esta_bloqueada(cadeira: Optional[Cadeira]) -> bool:

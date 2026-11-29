@@ -154,6 +154,101 @@ def _resolver_barbearia(db: Session, barbearia_id: int) -> Barbearia:
 
 
 # ==========================================================================
+# DIÁRIA: dono <-> freelancer (liberadas na confirmação final, 1 de cada lado)
+# ==========================================================================
+
+def _conexao_da_diaria(db: Session, vaga_id: int):
+    from app.conexoes_diaria import conexao_para_avaliar
+    conexao = conexao_para_avaliar(db, vaga_id)
+    if conexao is None:
+        # Sem conexão = diária nunca confirmada (ou cancelada antes da confirmação final).
+        raise HTTPException(status_code=400, detail="Esta diaria nao foi confirmada; nao ha avaliacao liberada")
+    return conexao
+
+
+def _conexao_da_diaria_para_dono(db: Session, vaga_id: int, usuario_atual: Usuario, freelancer: Freelancer):
+    conexao = _conexao_da_diaria(db, vaga_id)
+    if usuario_atual.tipo != "barbearia" or conexao.proprietario_id != usuario_atual.id:
+        raise HTTPException(status_code=403, detail="Voce nao participou desta diaria")
+    if conexao.freelancer_id != freelancer.usuario_id:
+        raise HTTPException(status_code=400, detail="Este freelancer nao confirmou esta diaria")
+    return conexao
+
+
+def _conexao_da_diaria_para_freelancer(db: Session, vaga_id: int, usuario_atual: Usuario, barbearia: Barbearia):
+    conexao = _conexao_da_diaria(db, vaga_id)
+    if usuario_atual.tipo != "barbeiro" or conexao.freelancer_id != usuario_atual.id:
+        raise HTTPException(status_code=403, detail="Voce nao participou desta diaria")
+    if conexao.barbearia_id != barbearia.id:
+        raise HTTPException(status_code=400, detail="Esta diaria nao foi nesta barbearia")
+    return conexao
+
+
+def _exigir_sem_avaliacao_da_diaria(db: Session, modelo, vaga_id: int, avaliador_id: int, mensagem: str):
+    existente = db.query(modelo.id).filter(modelo.vaga_id == vaga_id, modelo.avaliador_id == avaliador_id).first()
+    if existente:
+        raise HTTPException(status_code=400, detail=mensagem)
+
+
+def _gravar_sem_duplicar(db: Session, mensagem: str):
+    """Dois envios ao mesmo tempo da mesma diária: o índice único barra o segundo."""
+    from sqlalchemy.exc import IntegrityError
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=mensagem)
+
+
+@router.get("/pendentes-diaria", response_model=list)
+def pendentes_diaria(
+    db: Session = Depends(get_db),
+    usuario_atual: Usuario = Depends(get_current_user),
+):
+    """
+    Avaliações de diária ainda não feitas pelo usuário: freelancer -> AVALIAR BARBEARIA,
+    proprietário -> AVALIAR FREELANCER. Aparecem na confirmação final e ficam até avaliar
+    (sair da barbearia não tira a opção).
+    """
+    from app.models import ConexaoDiaria
+
+    if usuario_atual.tipo == "barbeiro":
+        filtro = ConexaoDiaria.freelancer_id == usuario_atual.id
+        modelo = AvaliacaoBarbearia
+    elif usuario_atual.tipo == "barbearia":
+        filtro = ConexaoDiaria.proprietario_id == usuario_atual.id
+        modelo = AvaliacaoFreelancer
+    else:
+        return []
+
+    conexoes = db.query(ConexaoDiaria).filter(filtro).order_by(ConexaoDiaria.confirmada_em.desc()).limit(60).all()
+    if not conexoes:
+        return []
+    avaliadas = {
+        linha[0] for linha in db.query(modelo.vaga_id).filter(
+            modelo.avaliador_id == usuario_atual.id,
+            modelo.vaga_id.in_([c.vaga_id for c in conexoes]),
+        ).all()
+    }
+    resultado = []
+    for c in conexoes:
+        if c.vaga_id in avaliadas:
+            continue
+        resultado.append({
+            "vaga_id": c.vaga_id,
+            "dia_diaria": c.dia_diaria.isoformat() if c.dia_diaria else None,
+            "barbearia_id": c.barbearia_id,
+            "barbearia_nome": c.barbearia_nome,
+            "freelancer_id": c.freelancer_id,  # usuarios.id (o endpoint aceita usuario_id)
+            "freelancer_nome": c.freelancer_nome,
+            "alvo": "barbearia" if usuario_atual.tipo == "barbeiro" else "freelancer",
+        })
+        if len(resultado) >= 20:
+            break
+    return resultado
+
+
+# ==========================================================================
 # CLIENTE / BARBEARIA  ->  FREELANCER
 # ==========================================================================
 
@@ -172,8 +267,21 @@ def avaliar_freelancer(
         nesta barbearia (nunca proximidade/disponibilidade/visualizacao de
         perfil) e fica limitada a 1 avaliacao por dia — um novo atendimento
         concluido em outro dia libera uma nova avaliacao.
+      - Barbearia (dono) com `vaga_id`: avaliacao da diaria confirmada, 1 por diaria.
     """
-    freelancer = _resolver_freelancer(db, freelancer_id)
+    if dados.vaga_id:
+        # Diaria: o freelancer vem da conexao (usuarios.id), sem a ambiguidade Freelancer.id x usuario_id.
+        conexao = _conexao_da_diaria(db, dados.vaga_id)
+        if freelancer_id not in (conexao.freelancer_id,) and not db.query(Freelancer.id).filter(
+                Freelancer.id == freelancer_id, Freelancer.usuario_id == conexao.freelancer_id).first():
+            raise HTTPException(status_code=400, detail="Este freelancer nao confirmou esta diaria")
+        freelancer = db.query(Freelancer).filter(Freelancer.usuario_id == conexao.freelancer_id).first()
+        if freelancer is None:  # cadastro de barbeiro nao cria a linha em freelancers (ver _resolver_freelancer)
+            freelancer = Freelancer(usuario_id=conexao.freelancer_id, tempo_experiencia_anos=0)
+            db.add(freelancer)
+            db.flush()
+    else:
+        freelancer = _resolver_freelancer(db, freelancer_id)
 
     if dados.nota is None or dados.nota < 1 or dados.nota > 5:
         raise HTTPException(status_code=400, detail="Nota deve ser entre 1 e 5")
@@ -181,7 +289,12 @@ def avaliar_freelancer(
     chamado = None
     tipo_avaliador = None
 
-    if dados.chamado_id:
+    if dados.vaga_id:
+        # Diária confirmada: o dono avalia quem confirmou, 1 vez por diária (sem exigir atendimento).
+        _conexao_da_diaria_para_dono(db, dados.vaga_id, usuario_atual, freelancer)
+        dados.chamado_id = None
+        tipo_avaliador = "barbearia"
+    elif dados.chamado_id:
         chamado = _chamado_concluido(db, dados.chamado_id)
         if usuario_atual.id == chamado.cliente_id:
             tipo_avaliador = "cliente"
@@ -234,7 +347,7 @@ def avaliar_freelancer(
     # ---- barbearia (avaliacao de relacao, sem chamado): no maximo 1 por dia
     # (mesma regra ja aplicada a freelancer -> barbearia; um novo atendimento
     # concluido em outro dia libera uma nova avaliacao) -------------------
-    if tipo_avaliador == "barbearia" and not dados.chamado_id:
+    if tipo_avaliador == "barbearia" and not dados.chamado_id and not dados.vaga_id:
         inicio_dia = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         fim_dia = inicio_dia + timedelta(days=1)
         ja_avaliou_hoje = db.query(AvaliacaoFreelancer).filter(
@@ -264,10 +377,15 @@ def avaliar_freelancer(
                 detail="Voce ja avaliou este freelancer neste atendimento",
             )
 
+    if dados.vaga_id:
+        _exigir_sem_avaliacao_da_diaria(db, AvaliacaoFreelancer, dados.vaga_id, usuario_atual.id,
+                                        "Voce ja avaliou este freelancer nesta diaria")
+
     avaliacao = AvaliacaoFreelancer(
         freelancer_id=freelancer.id,
         avaliador_id=usuario_atual.id,
         chamado_id=dados.chamado_id,
+        vaga_id=dados.vaga_id,
         nota=dados.nota,
         comentario=dados.comentario,
         foto_corte_url=dados.foto_corte_url,
@@ -276,7 +394,7 @@ def avaliar_freelancer(
     )
     db.add(avaliacao)
 
-    db.flush()
+    _gravar_sem_duplicar(db, "Voce ja avaliou este freelancer nesta diaria")
     atualizar_flag_negativas_freelancer(db, freelancer.usuario_id)
     db.commit()
     db.refresh(avaliacao)
@@ -319,7 +437,12 @@ def avaliar_barbearia(
     if dados.nota is None or dados.nota < 1 or dados.nota > 5:
         raise HTTPException(status_code=400, detail="Nota deve ser entre 1 e 5")
 
-    if dados.chamado_id:
+    if dados.vaga_id:
+        # Diária confirmada: o freelancer avalia a barbearia da diária, 1 vez por diária.
+        _conexao_da_diaria_para_freelancer(db, dados.vaga_id, usuario_atual, barbearia)
+        dados.chamado_id = None
+        tipo_avaliador = "freelancer"
+    elif dados.chamado_id:
         chamado = _chamado_concluido(db, dados.chamado_id)
         if usuario_atual.id == chamado.cliente_id:
             tipo_avaliador = "cliente"
@@ -348,7 +471,8 @@ def avaliar_barbearia(
     # o freelancer pode ter varios atendimentos na mesma barbearia no mesmo
     # dia, mas so pode avaliar a barbearia uma vez nesse dia). No dia
     # seguinte, apos um novo atendimento, uma nova avaliacao fica liberada.
-    if tipo_avaliador == "freelancer":
+    # A avaliação da diária tem o próprio controle (1 por diária) e não entra nesse limite.
+    if tipo_avaliador == "freelancer" and not dados.vaga_id:
         inicio_dia = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
         fim_dia = inicio_dia + timedelta(days=1)
         ja_avaliou_hoje = db.query(AvaliacaoBarbearia).filter(
@@ -378,16 +502,22 @@ def avaliar_barbearia(
                 detail="Voce ja avaliou esta barbearia neste atendimento",
             )
 
+    if dados.vaga_id:
+        _exigir_sem_avaliacao_da_diaria(db, AvaliacaoBarbearia, dados.vaga_id, usuario_atual.id,
+                                        "Voce ja avaliou esta barbearia nesta diaria")
+
     avaliacao = AvaliacaoBarbearia(
         barbearia_id=barbearia.id,
         avaliador_id=usuario_atual.id,
         chamado_id=dados.chamado_id,
+        vaga_id=dados.vaga_id,
         nota=dados.nota,
         comentario=dados.comentario,
         tipo_avaliador=tipo_avaliador,
     )
     db.add(avaliacao)
 
+    _gravar_sem_duplicar(db, "Voce ja avaliou esta barbearia nesta diaria")
     db.commit()
     db.refresh(avaliacao)
 

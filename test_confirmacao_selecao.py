@@ -135,17 +135,19 @@ def test_selecao_notifica_e_nao_deixa_presente(ambiente):
     assert _extrato(http, fh)["saldo"] == 3.0
 
 
-def test_confirmar_confirma_diaria_sem_presenca(ambiente):
+def test_confirmar_confirma_diaria_e_deixa_presente(ambiente):
     http, mp = ambiente
     loja, (vaga_id,), fid, fh = _candidato_pago(http, mp, cadeira=models.StatusCadeira.DISPONIVEL)
     _selecionar(http, loja, vaga_id, fid)
 
     r = _confirmar(http, vaga_id, fh)
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "aguardando_desbloqueio"
+    # Desde 29/11/2026 a confirmação deixa PRESENTE; cadeira livre já fica com ele (ocupada).
+    assert r.json()["status"] == "ocupada_por_barbeiro"
     assert _status_candidatura(vaga_id, fid) == CONFIRMADO
     assert len(_notificacoes(loja["dono_id"], "vaga_confirmada")) == 1
-    assert not _usuario_db(fid).presente_em_local  # CONFIRMADO não é PRESENTE
+    u = _usuario_db(fid)
+    assert u.presente_em_local and u.barbearia_atual_id == loja["id"]
     assert _extrato(http, fh)["saldo"] == 0.0  # crédito consumido na confirmação
     assert _confirmar(http, vaga_id, fh).status_code == 200  # clique repetido: sem efeito
     assert _contar(models.MovimentacaoCreditoCandidatura, freelancer_id=fid, tipo="CREDITO_CONSUMIDO") == 1
@@ -241,8 +243,10 @@ def test_chegada_cadeira_livre_pelo_status_presente(ambiente):
     loja, (vaga_id,), fid, fh = _candidato_pago(http, mp, cadeira=models.StatusCadeira.DISPONIVEL)
     _selecionar(http, loja, vaga_id, fid)
     _confirmar(http, vaga_id, fh)
-    assert _vaga(vaga_id).status == "aguardando_desbloqueio"
+    # Desde 29/11/2026 a própria confirmação já deixa PRESENTE e assume a cadeira livre.
+    assert _vaga(vaga_id).status == "ocupada_por_barbeiro"
 
+    # Marcar PRESENTE de novo na mesma barbearia continua funcionando, sem mudar nada.
     r = http.post(f"/api/v1/freelancer/{fid}/alterar-status",
                   json={"status": "presente", "barbearia_id": loja["id"]}, headers=fh)
     assert r.status_code == 200, r.text

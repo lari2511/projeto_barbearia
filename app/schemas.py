@@ -771,6 +771,7 @@ class RelatorioComissoes(BaseModel):
 class AvaliacaoCreate(BaseModel):
     """Criar avaliacao"""
     chamado_id: Optional[int] = None  # opcional: avaliacoes de relacao (freelancer<->barbearia) nao exigem chamado
+    vaga_id: Optional[int] = None  # diária confirmada que liberou a avaliação (dono <-> freelancer)
     avaliado_id: Optional[int] = None  # quando usar endpoint genérico
     nota: int  # 1-5
     comentario: Optional[str] = None

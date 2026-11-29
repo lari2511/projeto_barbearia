@@ -5,6 +5,7 @@ import { Store, LogOut, CheckCircle, AlertCircle, User, CreditCard, Calendar, Se
 import PaymentSection from './PaymentSection';
 import AbaPadronizadaAvaliacoes from './AbaPadronizadaAvaliacoes';
 import AvaliacaoModal from './AvaliacaoModal';
+import AvaliacoesDiariaPendentes from './AvaliacoesDiariaPendentes';
 import TelaPerfilUsuario from './TelaPerfilUsuario';
 import TelaMensalidadeAssinatura from './TelaMensalidadeAssinatura';
 import { useBackHandler } from '../utils/useBackHandler';
@@ -1193,6 +1194,8 @@ export default function ShopDashboard({ token, logout, notify, API_URL }) {
                 {/* ABA: INÍCIO — Minha barbearia -> Freelancers BarberMove perto de mim -> Total */}
                 {tab === 'inicio' && (
                     <div className="p-4 space-y-4 max-w-3xl mx-auto w-full">
+                        {/* AVALIAR FREELANCER: liberada na confirmação final da diária (1 por diária). */}
+                        <AvaliacoesDiariaPendentes API_URL={API_URL} token={token} notify={notify} />
                         <div className="bm-card bg-zinc-900 rounded-2xl px-3 py-2.5 border border-zinc-800/60 flex items-center gap-3">
                             <AvatarFreelancer nome={barbeariaNome || 'Barbearia'} foto={fotoBarbearia} API_URL={API_URL} size={40} />
                             <div className="min-w-0 flex-1">

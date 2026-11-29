@@ -646,6 +646,8 @@ class AvaliacaoFreelancer(Base):
     nota = Column(Integer, nullable=False)  # 1-5
     comentario = Column(String, nullable=True)
     tipo_avaliador = Column(String, nullable=False)  # cliente, barbearia
+    # Diária (cadeiras_acionadas.id) que liberou esta avaliação: no máximo 1 por avaliador por diária.
+    vaga_id = Column(Integer, nullable=True, index=True)
     # Campos específicos para avaliação de barbeiro
     foto_corte_url = Column(String, nullable=True)  # URL da foto do corte realizado
     tempo_real_servico_min = Column(Integer, nullable=True)  # Tempo em minutos
@@ -674,6 +676,8 @@ class AvaliacaoBarbearia(Base):
     nota = Column(Integer, nullable=False)  # 1-5
     comentario = Column(String, nullable=True)
     tipo_avaliador = Column(String, nullable=False)  # cliente, freelancer
+    # Diária (cadeiras_acionadas.id) que liberou esta avaliação: no máximo 1 por avaliador por diária.
+    vaga_id = Column(Integer, nullable=True, index=True)
     criado_em = Column(DateTime, default=datetime.utcnow)
     
     # ✅ CONTROLE ADMIN - Avaliações problemáticas
@@ -1299,6 +1303,8 @@ class ConexaoDiaria(Base):
     status = Column(String(40), nullable=False, default="CONFIRMADA", index=True)
     confirmada_em = Column(DateTime, nullable=False, index=True)
     chegada_em = Column(DateTime, nullable=True)  # freelancer assumiu a cadeira (vaga ocupada)
+    presenca_em = Column(DateTime, nullable=True)  # ficou PRESENTE na barbearia (automático na confirmação)
+    saida_em = Column(DateTime, nullable=True)  # presença encerrada (mudou para online/offline)
     cancelada_em = Column(DateTime, nullable=True)
     cancelada_por_id = Column(Integer, nullable=True)
     motivo_cancelamento = Column(String(600), nullable=True)

@@ -137,8 +137,8 @@ export default function MinhasVagasSelecionadas({ API_URL, token, notify, perfil
         const chatLiberado = vaga.chat_liberado ?? !pendente;
         let explicacao = 'Cadeira liberada.';
         if (pendente) explicacao = 'Você foi selecionado para esta diária. Confirme se puder comparecer. O chat com a barbearia é liberado depois da confirmação.';
-        else if (aguardandoChegada && vaga.cadeira_bloqueada) explicacao = 'Diária confirmada. A barbearia libera a cadeira quando você chegar.';
-        else if (aguardandoChegada) explicacao = 'Diária confirmada. Ao chegar, marque-se como PRESENTE nesta barbearia.';
+        else if (aguardandoChegada && vaga.cadeira_bloqueada) explicacao = 'Diária confirmada. Você já está PRESENTE nesta barbearia; ela libera a cadeira quando você chegar.';
+        else if (aguardandoChegada) explicacao = 'Diária confirmada. Você já está PRESENTE nesta barbearia.';
         return (
           <div key={vaga.id} className="rounded-xl border border-zinc-800 bg-zinc-900/80 p-3 space-y-2">
             <div className="flex items-center justify-between gap-3">

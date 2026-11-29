@@ -181,3 +181,72 @@ def serializar(c: models.ConexaoDiaria) -> dict:
         "motivo_cancelamento": c.motivo_cancelamento,
         "atualizado_em": iso(c.atualizado_em),
     }
+
+
+# ---------------------------------------------------------------------------
+# Presença da diária (2026-11-29): a confirmação deixa o freelancer PRESENTE na barbearia da
+# vaga; a saída (mudar para online/offline, por qualquer caminho) grava saida_em.
+# ---------------------------------------------------------------------------
+
+def registrar_presenca(db: Session, vaga: models.CadeiraAcionada, freelancer_id: int) -> None:
+    conexao = conexao_da_vaga(db, vaga.id, freelancer_id)
+    if conexao is not None and conexao.presenca_em is None:
+        conexao.presenca_em = datetime.utcnow()
+        conexao.saida_em = None
+        conexao.atualizado_em = conexao.presenca_em
+
+
+def _registrar_saida(session: Session, freelancer_id: int, barbearia_id: int) -> None:
+    with session.no_autoflush:
+        conexao = session.query(models.ConexaoDiaria).filter(
+            models.ConexaoDiaria.freelancer_id == freelancer_id,
+            models.ConexaoDiaria.barbearia_id == barbearia_id,
+            models.ConexaoDiaria.presenca_em.isnot(None),
+            models.ConexaoDiaria.saida_em.is_(None),
+        ).order_by(models.ConexaoDiaria.id.desc()).first()
+    if conexao is not None:
+        conexao.saida_em = datetime.utcnow()
+        conexao.atualizado_em = conexao.saida_em
+
+
+def _ao_gravar(session, flush_context, instances):
+    """Presença encerrada ou trocada de barbearia em qualquer fluxo -> saída da diária registrada."""
+    from sqlalchemy import inspect as sa_inspect
+
+    for obj in list(session.dirty):
+        if not isinstance(obj, models.Usuario) or obj.tipo != "barbeiro":
+            continue
+        estado = sa_inspect(obj)
+        hist_presente = estado.attrs.presente_em_local.history
+        hist_barbearia = estado.attrs.barbearia_atual_id.history
+        if not hist_presente.has_changes() and not hist_barbearia.has_changes():
+            continue
+        antes_presente = hist_presente.deleted[0] if hist_presente.deleted else obj.presente_em_local
+        antes_barbearia = hist_barbearia.deleted[0] if hist_barbearia.deleted else obj.barbearia_atual_id
+        if not antes_presente or not antes_barbearia:
+            continue
+        saiu = not obj.presente_em_local or obj.barbearia_atual_id != antes_barbearia
+        if saiu:
+            _registrar_saida(session, obj.id, antes_barbearia)
+
+
+def ativar_registro_de_saida() -> None:
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session as _Session
+
+    if not event.contains(_Session, "before_flush", _ao_gravar):
+        event.listen(_Session, "before_flush", _ao_gravar)
+
+
+ativar_registro_de_saida()
+
+
+# ---------------------------------------------------------------------------
+# Avaliações da diária: liberadas na confirmação, 1 de cada lado por diária.
+# ---------------------------------------------------------------------------
+
+def conexao_para_avaliar(db: Session, vaga_id: int) -> Optional[models.ConexaoDiaria]:
+    """Conexão da diária (só existe depois da confirmação final; cancelada antes não tem)."""
+    return db.query(models.ConexaoDiaria).filter(
+        models.ConexaoDiaria.vaga_id == vaga_id
+    ).order_by(models.ConexaoDiaria.id.desc()).first()

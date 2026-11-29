@@ -65,6 +65,7 @@ from .realtime import realtime_manager
 from .pagamento_diario import loop_pagamento_diario
 import asyncio
 from .database import Base, engine, init_db
+from . import conexoes_diaria as _conexoes_diaria  # noqa: F401  (registra a saída da presença da diária)
 from sqlalchemy import text
 from starlette.staticfiles import StaticFiles
 from fastapi.responses import FileResponse

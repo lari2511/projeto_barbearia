@@ -231,6 +231,30 @@ def _init_db_tabelas():
                 ))
                 print("[migracao] Coluna cadeiras_acionadas_candidaturas.status_atualizado_em criada")
 
+    # Diária: presença automática na confirmação e avaliações vinculadas à diária.
+    # TIMESTAMP (não DATETIME): o Postgres de produção não aceita DATETIME.
+    for tabela, coluna, tipo in (
+        ("conexoes_diaria", "presenca_em", "TIMESTAMP"),
+        ("conexoes_diaria", "saida_em", "TIMESTAMP"),
+        ("avaliacoes_freelancer", "vaga_id", "INTEGER"),
+        ("avaliacoes_barbearia", "vaga_id", "INTEGER"),
+    ):
+        if tabela in inspector.get_table_names():
+            if coluna not in {c["name"] for c in inspect(engine).get_columns(tabela)}:
+                with engine.begin() as connection:
+                    connection.execute(text(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}"))
+                    print(f"[migracao] Coluna {tabela}.{coluna} criada")
+    # Última barreira contra avaliação duplicada da mesma diária (NULL não conflita).
+    for tabela, indice in (("avaliacoes_freelancer", "uq_aval_freelancer_vaga_avaliador"),
+                           ("avaliacoes_barbearia", "uq_aval_barbearia_vaga_avaliador")):
+        if tabela in inspector.get_table_names():
+            try:
+                with engine.begin() as connection:
+                    connection.execute(text(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {indice} ON {tabela} (vaga_id, avaliador_id)"))
+            except Exception as exc:  # não impede o app de subir
+                print(f"[migracao] Falha ao criar indice {indice}: {exc}")
+
     # Histórico de conexões do ADM: confirmações reais anteriores à tabela (idempotente).
     try:
         from .conexoes_diaria import preencher_historico

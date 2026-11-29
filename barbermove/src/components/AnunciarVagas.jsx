@@ -33,7 +33,7 @@ const descreverVaga = (vaga) => {
     case 'aguardando_confirmacao':
       return `${vaga.barbeiro_nome || 'Freelancer'} selecionado · aguardando confirmação do freelancer`;
     case 'aguardando_desbloqueio':
-      return `${vaga.barbeiro_nome || 'Freelancer'} confirmou · aguardando chegada`;
+      return `${vaga.barbeiro_nome || 'Freelancer'} confirmou · presente, aguardando desbloqueio da cadeira`;
     case 'ocupada_por_barbeiro':
       return `${vaga.barbeiro_nome || 'Freelancer'} na cadeira`;
     case 'reservada_por_cliente':

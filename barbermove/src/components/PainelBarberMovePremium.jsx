@@ -6,6 +6,7 @@ import { getApiBaseUrl, getWsBaseUrl, resolveMediaUrl } from '../utils/api';
 import { obterLocalizacaoAtual } from '../utils/location';
 import AbaPadronizadaAvaliacoes from './AbaPadronizadaAvaliacoes';
 import AvaliacaoModal from './AvaliacaoModal';
+import AvaliacoesDiariaPendentes from './AvaliacoesDiariaPendentes';
 import TelaPerfilUsuario from './TelaPerfilUsuario';
 import PagamentoDiarioFreelancer from './PagamentoDiarioFreelancer';
 import AlterarServicoFreelancer from './AlterarServicoFreelancer';
@@ -129,6 +130,11 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   const scrollRef = useRef(null);
   const ultimaSyncGpsRef = useRef(0);
   const barbeariaPresenteRef = useRef(null); // ultima barbearia onde o freelancer esteve presente
+  // Barbearias com avaliação de DIÁRIA ainda pendente: o cartão AVALIAR BARBEARIA já cobre, sem popup extra.
+  const barbeariasComDiariaPendenteRef = useRef(new Set());
+  const guardarPendentesDiaria = useCallback((lista) => {
+    barbeariasComDiariaPendenteRef.current = new Set((lista || []).map((p) => p.barbearia_id));
+  }, []);
   // Muda a cada pausar/retomar: polling que saiu antes disso traz horarios velhos e é descartado.
   const pausaSeqRef = useRef(0);
 
@@ -276,7 +282,8 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
       }
 
       // Saiu da barbearia (presente -> disponivel/offline): oferecer avaliacao da barbearia
-      if (estavaPresente && !isPresente && barbeariaAnteriorId && !barbeariaAvaliada(barbeariaAnteriorId)) {
+      if (estavaPresente && !isPresente && barbeariaAnteriorId && !barbeariaAvaliada(barbeariaAnteriorId)
+        && !barbeariasComDiariaPendenteRef.current.has(barbeariaAnteriorId)) {
         setBarbeariaParaAvaliar({ id: barbeariaAnteriorId, nome: barbeariaAnteriorNome });
       }
 
@@ -296,8 +303,8 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
   const textoStatusTopo = (() => {
     if (perfil?.presente_em_local) {
       const base = perfil?.barbearia_atual_nome
-        ? `Presente em ${perfil.barbearia_atual_nome}`
-        : 'Presente em barbearia';
+        ? `PRESENTE NA BARBEARIA ${String(perfil.barbearia_atual_nome).toUpperCase()}`
+        : 'PRESENTE NA BARBEARIA';
       if (perfil?.saida_pendente) {
         return `${base} · saindo em breve`;
       }
@@ -1235,7 +1242,7 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
                   ) : (
                   <p className="text-[11px] text-emerald-300 truncate">
                     {perfil?.presente_em_local && perfil?.barbearia_atual_nome
-                      ? `Presente em ${perfil.barbearia_atual_nome}`
+                      ? `Presente na barbearia ${perfil.barbearia_atual_nome}`
                       : 'Disponível na região'}
                   </p>
                   )}
@@ -1299,6 +1306,9 @@ export default function PainelBarberMovePremium({ token: tokenProp, logout: logo
               )}
 
               <MinhasVagasSelecionadas API_URL={API_URL} token={token} notify={notify} perfilEmAnalise={perfilEmAnalise} />
+
+              {/* Liberadas na confirmação final da diária; ficam até avaliar (sair não tira). */}
+              <AvaliacoesDiariaPendentes API_URL={API_URL} token={token} notify={notify} onPendentes={guardarPendentesDiaria} />
 
               {perfilEmAnalise && !perfilRecusado && (
                 <div data-testid="aviso-perfil-em-analise" className="rounded-2xl border border-amber-500/50 bg-amber-500/10 p-4">
