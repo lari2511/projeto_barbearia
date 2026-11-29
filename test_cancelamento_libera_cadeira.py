@@ -242,3 +242,43 @@ def test_avaliacoes_ja_liberadas_continuam_sem_duplicar(http):
     depois = http.get("/api/v1/avaliacoes/pendentes-diaria", headers=fh).json()
     assert depois == antes  # cancelamento não cria nem apaga avaliação
     assert _db(lambda db: db.query(models.AvaliacaoBarbearia).count()) == 0
+
+
+# Desistência do freelancer depois de confirmar: mesma limpeza do cancelamento do dono.
+
+def test_desistencia_encerra_presenca_e_libera_cadeira(http):
+    loja = _barbearia("dono@t.com", 1)  # bloqueada: confirmada fica aguardando_desbloqueio
+    fid, fh = _freelancer("f@t.com")
+    vaga = _confirmada(http, loja, (fid, fh))
+    assert _vaga(vaga).status == "aguardando_desbloqueio" and _u(fid).presente_em_local
+
+    r = http.post(f"{BASE}/{vaga}/desistir-diaria", json={"motivo": "Imprevisto"}, headers=fh)
+    assert r.status_code == 200, r.text
+    u = _u(fid)
+    assert not u.presente_em_local and u.barbearia_atual_id is None
+    assert _conexao(vaga).saida_em is not None
+    assert _resumo(http, loja)["vagas_disponiveis_para_anunciar"] == 1
+    assert _publicar(http, loja, 1)
+    # Clique repetido não processa de novo.
+    assert http.post(f"{BASE}/{vaga}/desistir-diaria", headers=fh).status_code == 200
+    assert _db(lambda db: db.query(models.EventoSelecaoVaga).filter(
+        models.EventoSelecaoVaga.vaga_id == vaga, models.EventoSelecaoVaga.tipo == "DESISTENCIA_PELO_FREELANCER").count()) == 1
+
+
+def test_desistencia_com_presenca_anterior_mantem_presenca(http):
+    loja = _barbearia("dono@t.com", 1)
+    fid, fh = _freelancer("f@t.com")
+    vaga = _publicar(http, loja, 1)[0]
+    assert http.post(f"{BASE}/{vaga}/candidatar-se", headers=fh).status_code == 200
+    assert http.post(f"{BASE}/{vaga}/escolher-freelancer", json={"barbeiro_id": fid}, headers=loja["headers"]).status_code == 200
+
+    def presente_antes(db):
+        u = db.get(models.Usuario, fid)
+        u.presente_em_local, u.barbearia_atual_id = True, loja["id"]
+        u.horario_chegada = datetime.utcnow() - timedelta(hours=2)
+        db.commit()
+    _db(presente_antes)
+
+    assert http.post(f"{BASE}/{vaga}/confirmar-diaria", headers=fh).status_code == 200
+    assert http.post(f"{BASE}/{vaga}/desistir-diaria", headers=fh).status_code == 200
+    assert _u(fid).presente_em_local

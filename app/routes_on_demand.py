@@ -2367,8 +2367,8 @@ async def desistir_diaria(
     current_user: Usuario = Depends(get_current_user)
 ):
     """
-    Freelancer DESISTE de uma diaria ja confirmada (antes de chegar). A vaga encerra, o dono e
-    avisado e o credito de R$ 3,00 NAO e devolvido automaticamente (regra financeira de
+    Freelancer DESISTE de uma diaria ja confirmada (antes de chegar). A vaga encerra, a presenca
+    criada pela confirmacao acaba e a cadeira fica livre na hora, o dono e avisado e o credito de R$ 3,00 NAO e devolvido automaticamente (regra financeira de
     desistencia pendente de aprovacao; nenhuma penalidade e aplicada).
     """
     from app import vagas_selecao as sel
@@ -2396,6 +2396,11 @@ async def desistir_diaria(
     if atualizado == 0:
         db.rollback()
         raise HTTPException(status_code=409, detail="Esta vaga acabou de mudar de situação. Atualize a tela.")
+
+    # A confirmação deixou o freelancer PRESENTE: a desistência encerra essa presença e libera a
+    # cadeira da vaga na hora (mesma regra do "Cancelar seleção" do dono).
+    freelancer = db.query(Usuario).filter(Usuario.id == current_user.id).first()
+    encerramento = encerrar_vinculo_da_diaria_cancelada(db, vaga, freelancer)
 
     candidatura = sel.candidatura_de(db, vaga.id, current_user.id)
     sel.marcar(candidatura, sel.DESISTENCIA_PELO_FREELANCER)
@@ -2425,6 +2430,14 @@ async def desistir_diaria(
         vaga=_serializar_cadeira_acionada(vaga),
         accepted_by="freelancer_desistiu",
     )
+    if any(encerramento.values()):
+        await broadcast_event(
+            "freelancer_status_changed",
+            freelancer_id=freelancer.id,
+            barbearia_id=vaga.barbearia_id,
+            presente_em_local=bool(freelancer.presente_em_local),
+            saida_pendente=freelancer.saida_pendente,
+        )
     return _serializar_cadeira_acionada(vaga)
 
 

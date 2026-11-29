@@ -213,11 +213,18 @@ export default function App() {
           title: 'Vaga relâmpago aberta',
           body: 'Uma nova vaga apareceu perto de você.',
         }
-      case 'cadeira_acionada_fechada':
-        return {
-          title: 'Vaga relâmpago encerrada',
-          body: `A vaga foi aceita por ${message?.accepted_by === 'barbeiro' ? 'um barbeiro' : 'um cliente'}.`,
+      case 'cadeira_acionada_fechada': {
+        // Diária (seleção, confirmação, cancelamento, desistência): quem participa já recebe a
+        // notificação certa no sino/push; aqui não vira alerta genérico para todo mundo.
+        if (message?.vaga?.tipo_servico === 'vaga_diaria') return null
+        const motivos = {
+          cliente: 'A vaga foi reservada por um cliente.',
+          barbearia_escolheu: 'A vaga foi preenchida por um freelancer.',
+          barbearia: 'A barbearia cancelou a vaga.',
         }
+        const body = motivos[message?.accepted_by]
+        return body ? { title: 'Vaga relâmpago encerrada', body } : null
+      }
       case 'suporte_mensagem':
         // Com a conversa aberta a mensagem ja aparece na tela.
         if (chatSuporteEstaAberto()) return null
