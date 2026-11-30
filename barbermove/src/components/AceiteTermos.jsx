@@ -120,7 +120,7 @@ export default function AceiteTermos({ API_URL, token, situacao, onLiberado, onA
       <p className="text-xs text-zinc-400">
         {atualizacao
           ? 'Atualizamos documentos do BarberMove. Leia e confirme para continuar usando o aplicativo.'
-          : 'Para usar o BarberMove, leia os documentos abaixo e confirme cada um.'}
+          : 'Para usar o BarberMove, leia os documentos abaixo e confirme o aceite.'}
       </p>
 
       {exigeNascimento && (

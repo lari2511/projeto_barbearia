@@ -113,17 +113,49 @@ def test_publicado_nao_pode_ter_pendencia_de_definicao():
             assert docs.MARCADOR_PENDENTE not in v.conteudo, f"{v.arquivo} publicado com pendência"
 
 
-def test_textos_trazem_regras_obrigatorias():
-    freela = docs.buscar("termos-freelancer").conteudo
-    dono = docs.buscar("termos-proprietario").conteudo
-    cliente = docs.buscar("termos-cliente").conteudo
-    for texto in (freela, dono):
-        assert "50%" in texto and "40%" in texto and "10%" in texto
-        assert "gilete" in texto and "capa de corte" in texto and "secador" in texto
-        assert "clientes de porta" in texto.lower()
-    assert "18 anos completos" in freela
-    assert "Kids" in cliente
-    assert "R$ 47,90" in dono and "R$ 17,90" in dono
+def test_textos_oficiais_completos():
+    """Texto entregue em 2026-11-30: um Termos de Uso (8 seções) e uma Política (5 seções)."""
+    termos = docs.buscar("termos-uso").conteudo
+    privacidade = docs.buscar("politica-privacidade").conteudo
+    secoes_termos = [l for l in termos.splitlines() if l.startswith("## ")]
+    secoes_priv = [l for l in privacidade.splitlines() if l.startswith("## ")]
+    assert secoes_termos == [
+        "## 1. Aceite Obrigatório no Cadastro e Acesso aos Documentos",
+        "## 2. Registro de Aceite no Backend e Atualizações",
+        "## 3. Regras dos Freelancers — 30 Dias Grátis e Taxa de R$ 3,00",
+        "## 4. Aprovação dos Freelancers",
+        "## 5. Regras dos Proprietários de Barbearia",
+        "## 6. Comissão do BarberMove",
+        "## 7. Funcionalidade Futura — Atendimento a Domicílio",
+        "## 8. Cancelamentos, Avaliações e Denúncias",
+    ]
+    assert secoes_priv == [
+        "## 1. Dados Pessoais Coletados",
+        "## 2. Finalidades do Tratamento de Dados",
+        "## 3. Compartilhamento de Dados",
+        "## 4. Armazenamento e Segurança",
+        "## 5. Direitos dos Titulares (LGPD) e Canal de Contato",
+    ]
+    for valor in ("R$ 47,90", "R$ 37,90", "R$ 30,90", "R$ 23,90", "R$ 19,90", "R$ 17,90", "30 dias gratuitos",
+                  "A comissão de 10%", "ainda não está disponível na versão atual"):
+        assert valor in termos, valor
+    assert "Lei nº 13.709/2018" in privacidade and "barbermove2024@gmail.com" in privacidade
+    # O aviso de minuta é conteúdo de revisão, não cláusula do documento.
+    assert "minuta" not in (termos + privacidade).lower()
+    for v in docs.VERSOES:
+        assert docs.MARCADOR_PENDENTE not in v.conteudo
+
+
+def test_um_termos_para_os_tres_perfis_e_caixa_unica():
+    for perfil in docs.PERFIS:
+        assert docs.codigos_do_perfil(perfil) == ["termos-uso", "politica-privacidade"]
+    assert {v.confirmacao for v in docs.VERSOES} == {
+        "Li e aceito os Termos de Uso e estou ciente da Política de Privacidade."}
+
+
+def test_textos_continuam_rascunho_ate_autorizacao():
+    """Minuta: só publica com aprovação jurídica e autorização expressa."""
+    assert all(v.estado == docs.RASCUNHO for v in docs.VERSOES)
 
 
 # ------------------------------------------------------------------ rascunho não bloqueia
@@ -134,12 +166,12 @@ def test_rascunho_nao_exige_nada(cliente_http):
     assert s["liberado"] is True and s["pendentes"] == []
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 200
     # leitura do rascunho continua disponível (revisão jurídica)
-    r = cliente_http.get("/api/v1/termos/documentos/termos-cliente")
+    r = cliente_http.get("/api/v1/termos/documentos/termos-uso")
     assert r.status_code == 200 and r.json()["estado"] == docs.RASCUNHO
     assert cliente_http.get("/api/v1/termos/documentos", params={"perfil": "cliente"}).json()["documentos"] == []
     # ninguém consegue aceitar rascunho
     r = cliente_http.post("/api/v1/termos/aceitar", headers=auth(token),
-                          json={"aceites": [{"codigo": "termos-cliente", "versao": "1.0", "confirmado": True}]})
+                          json={"aceites": [{"codigo": "termos-uso", "versao": "1.0", "confirmado": True}]})
     assert r.status_code == 200
     db = SessionLocal()
     assert db.query(models.AceiteDocumento).count() == 0
@@ -152,7 +184,7 @@ def test_cliente_cadastro_e_aceite(cliente_http, publicados):
     token = token_de(cadastrar(cliente_http, "cliente", "c1@teste.dev"))
     s = cliente_http.get("/api/v1/termos/situacao", headers=auth(token)).json()
     assert not s["liberado"]
-    assert {p["codigo"] for p in s["pendentes"]} == {"termos-cliente", "politica-privacidade"}
+    assert {p["codigo"] for p in s["pendentes"]} == {"termos-uso", "politica-privacidade"}
 
     # bloqueado na API (rota com decodificação própria e rota com get_current_user)
     r = cliente_http.get(ROTA_PROTEGIDA, headers=auth(token))
@@ -177,11 +209,11 @@ def test_cliente_cadastro_e_aceite(cliente_http, publicados):
     db = SessionLocal()
     regs = db.query(models.AceiteDocumento).filter(models.AceiteDocumento.usuario_id == usuario_id(token)).all()
     assert {(a.documento_codigo, a.versao, a.perfil, a.decisao) for a in regs} == {
-        ("termos-cliente", "1.0", "cliente", "aceito"), ("politica-privacidade", "1.0", "cliente", "aceito")}
+        ("termos-uso", "1.0", "cliente", "aceito"), ("politica-privacidade", "1.0", "cliente", "aceito")}
     for a in regs:
         assert antes - timedelta(seconds=1) <= a.registrado_em <= datetime.utcnow() + timedelta(seconds=1)
         assert a.conteudo_sha256 == docs.buscar(a.documento_codigo, a.versao).sha256
-        assert a.confirmacao in ("Li e aceito os Termos de Uso.", "Declaro que estou ciente da Política de Privacidade.")
+        assert a.confirmacao == docs.CONFIRMACAO_ACEITE
     db.close()
 
     hist = cliente_http.get("/api/v1/termos/historico", headers=auth(token)).json()["decisoes"]
@@ -204,7 +236,7 @@ def test_aceite_vigente_nao_e_pedido_de_novo(cliente_http, publicados):
 def test_versao_desatualizada_no_aceite(cliente_http, publicados):
     token = token_de(cadastrar(cliente_http, "cliente", "c3@teste.dev"))
     r = cliente_http.post("/api/v1/termos/aceitar", headers=auth(token), json={"aceites": [
-        {"codigo": "termos-cliente", "versao": "0.9", "confirmado": True},
+        {"codigo": "termos-uso", "versao": "0.9", "confirmado": True},
         {"codigo": "politica-privacidade", "versao": "1.0", "confirmado": True}]})
     assert r.status_code == 409
 
@@ -228,7 +260,7 @@ def test_freelancer_menor_nao_cria_conta(cliente_http, publicados):
 def test_freelancer_cadastro_e_aceite(cliente_http, publicados):
     token = token_de(cadastrar(cliente_http, "barbeiro", "f3@teste.dev", data_nascimento=_nascimento(18)))
     s = cliente_http.get("/api/v1/termos/situacao", headers=auth(token)).json()
-    assert {p["codigo"] for p in s["pendentes"]} == {"termos-freelancer", "politica-privacidade"}
+    assert {p["codigo"] for p in s["pendentes"]} == {"termos-uso", "politica-privacidade"}
     assert s["exige_data_nascimento"] is False  # já informada no cadastro
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 428
     assert aceitar_tudo(cliente_http, token, "freelancer").json()["liberado"]
@@ -281,7 +313,7 @@ def test_completar_cadastro_freelancer_exige_maioridade(cliente_http):
 def test_proprietario_cadastro_e_aceite(cliente_http, publicados):
     token = token_de(cadastrar(cliente_http, "barbearia", "d1@teste.dev"))
     s = cliente_http.get("/api/v1/termos/situacao", headers=auth(token)).json()
-    assert {p["codigo"] for p in s["pendentes"]} == {"termos-proprietario", "politica-privacidade"}
+    assert {p["codigo"] for p in s["pendentes"]} == {"termos-uso", "politica-privacidade"}
     # leitura dos próprios dados continua liberada; o resto não
     assert cliente_http.get("/api/v1/barbearia/minha", headers=auth(token)).status_code != 428
     assert cliente_http.put("/api/v1/barbearia/condicoes-estrutura", headers=auth(token),
@@ -299,7 +331,7 @@ def test_recusa_mantem_bloqueio_sem_apagar_conta(cliente_http, publicados):
     assert s["recusou"] is True and not s["liberado"]
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 428
     # continua podendo ler os documentos e a situação
-    assert cliente_http.get("/api/v1/termos/documentos/termos-cliente").status_code == 200
+    assert cliente_http.get("/api/v1/termos/documentos/termos-uso").status_code == 200
     assert cliente_http.get("/api/v1/termos/situacao", headers=auth(token)).status_code == 200
     db = SessionLocal()
     assert db.query(models.Usuario).filter(models.Usuario.email == "r1@teste.dev").count() == 1
@@ -316,7 +348,7 @@ def test_nova_versao_exige_novo_aceite(cliente_http, monkeypatch, publicados):
     assert aceitar_tudo(cliente_http, token, "cliente").json()["liberado"]
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 200
 
-    v1 = docs.buscar("termos-cliente", "1.0")
+    v1 = docs.buscar("termos-uso", "1.0")
     # 1.1 sem exigir novo aceite: continua liberado
     _publicar(monkeypatch, docs.VERSOES + [replace(v1, versao="1.1", exige_novo_aceite=False)])
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 200
@@ -324,12 +356,12 @@ def test_nova_versao_exige_novo_aceite(cliente_http, monkeypatch, publicados):
     # 2.0 exige novo aceite: bloqueia até aceitar a 2.0
     _publicar(monkeypatch, docs.VERSOES + [replace(v1, versao="2.0")])
     s = cliente_http.get("/api/v1/termos/situacao", headers=auth(token)).json()
-    assert [(p["codigo"], p["versao"]) for p in s["pendentes"]] == [("termos-cliente", "2.0")]
+    assert [(p["codigo"], p["versao"]) for p in s["pendentes"]] == [("termos-uso", "2.0")]
     assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 428
     assert aceitar_tudo(cliente_http, token, "cliente").json()["liberado"]
     hist = cliente_http.get("/api/v1/termos/historico", headers=auth(token)).json()["decisoes"]
     vigentes = {(h["documento_codigo"], h["versao"]) for h in hist if h["vigente"]}
-    assert vigentes == {("termos-cliente", "2.0"), ("politica-privacidade", "1.0")}
+    assert vigentes == {("termos-uso", "2.0"), ("politica-privacidade", "1.0")}
 
     # versão com vigência futura ainda não vale
     _publicar(monkeypatch, docs.VERSOES + [replace(v1, versao="3.0", vigente_desde=date.today() + timedelta(days=5))])
@@ -345,11 +377,7 @@ def test_contornos_pela_api(cliente_http, publicados):
     # a resposta 428 inclui CORS para o app Capacitor
     r = cliente_http.get(ROTA_PROTEGIDA, headers={**auth(token), "Origin": "capacitor://localhost"})
     assert r.status_code == 428 and r.headers.get("access-control-allow-origin") == "capacitor://localhost"
-    # aceitar documento de outro perfil não libera o próprio
-    lista = cliente_http.get("/api/v1/termos/documentos", params={"perfil": "freelancer"}).json()["documentos"]
-    outro = [{"codigo": d["codigo"], "versao": d["versao"], "confirmado": True} for d in lista]
-    assert cliente_http.post("/api/v1/termos/aceitar", headers=auth(token), json={"aceites": outro}).status_code == 400
-    assert cliente_http.get(ROTA_PROTEGIDA, headers=auth(token)).status_code == 428
+    # (Termos e Política são os mesmos para os três perfis desde 2026-11-30.)
 
 
 def test_admin_nao_e_bloqueado(cliente_http, publicados):
@@ -413,8 +441,6 @@ def test_regras_financeiras_preservadas():
 
 
 def test_frases_de_aceite_do_cadastro():
-    """Caixas do cadastro: frases pedidas (a versão aceita fica registrada à parte)."""
+    """Caixa única do cadastro: frase pedida (a versão de cada documento fica registrada à parte)."""
     for v in docs.VERSOES:
-        esperado = ("Declaro que estou ciente da Política de Privacidade." if v.tipo == docs.POLITICA_PRIVACIDADE
-                    else "Li e aceito os Termos de Uso.")
-        assert v.confirmacao == esperado
+        assert v.confirmacao == "Li e aceito os Termos de Uso e estou ciente da Política de Privacidade."

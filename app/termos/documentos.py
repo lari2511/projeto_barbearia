@@ -37,6 +37,8 @@ PERFIL_POR_TIPO = {
     "barbearia": "proprietario",
 }
 
+CONFIRMACAO_ACEITE = "Li e aceito os Termos de Uso e estou ciente da Política de Privacidade."
+
 # Marcador dos trechos que ainda dependem de definição do negócio/jurídico.
 MARCADOR_PENDENTE = "[A DEFINIR"
 
@@ -55,10 +57,9 @@ class VersaoDocumento:
 
     @property
     def confirmacao(self) -> str:
-        # Frases pedidas para o cadastro; a versão aceita fica registrada à parte no aceite.
-        if self.tipo == POLITICA_PRIVACIDADE:
-            return "Declaro que estou ciente da Política de Privacidade."
-        return "Li e aceito os Termos de Uso."
+        # Caixa única do cadastro (vale para os dois documentos); a versão aceita de cada
+        # documento fica registrada à parte no aceite.
+        return CONFIRMACAO_ACEITE
 
     @property
     def conteudo(self) -> str:
@@ -83,25 +84,17 @@ class VersaoDocumento:
 
 
 VERSOES: List[VersaoDocumento] = [
+    # Um único Termos de Uso para os três perfis (texto de 2026-11-30). As versões antigas por
+    # perfil (termos-cliente/-freelancer/-proprietario) nunca foram publicadas nem aceitas.
     VersaoDocumento(
-        codigo="termos-cliente", tipo=TERMOS_USO, titulo="Termos de Uso do Cliente",
-        perfis=("cliente",), versao="1.0", arquivo="termos-cliente-1.0.md",
-        vigente_desde=date(2026, 10, 28),
-    ),
-    VersaoDocumento(
-        codigo="termos-freelancer", tipo=TERMOS_USO, titulo="Termos de Uso do Freelancer",
-        perfis=("freelancer",), versao="1.0", arquivo="termos-freelancer-1.0.md",
-        vigente_desde=date(2026, 10, 28),
-    ),
-    VersaoDocumento(
-        codigo="termos-proprietario", tipo=TERMOS_USO, titulo="Termos de Uso do Proprietário de Barbearia",
-        perfis=("proprietario",), versao="1.0", arquivo="termos-proprietario-1.0.md",
-        vigente_desde=date(2026, 10, 28),
+        codigo="termos-uso", tipo=TERMOS_USO, titulo="Termos de Uso",
+        perfis=PERFIS, versao="1.0", arquivo="termos-uso-1.0.md",
+        vigente_desde=date(2026, 11, 30),
     ),
     VersaoDocumento(
         codigo="politica-privacidade", tipo=POLITICA_PRIVACIDADE, titulo="Política de Privacidade",
         perfis=PERFIS, versao="1.0", arquivo="politica-privacidade-1.0.md",
-        vigente_desde=date(2026, 10, 28),
+        vigente_desde=date(2026, 11, 30),
     ),
 ]
 

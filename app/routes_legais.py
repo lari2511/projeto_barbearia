@@ -14,11 +14,7 @@ from app.termos import documentos as docs
 
 router = APIRouter()
 
-_CODIGO_TERMOS = {
-    "cliente": "termos-cliente",
-    "freelancer": "termos-freelancer",
-    "proprietario": "termos-proprietario",
-}
+CODIGO_TERMOS = "termos-uso"  # um documento só para os três perfis
 
 
 def _documento(codigo: str):
@@ -26,7 +22,8 @@ def _documento(codigo: str):
 
 
 def _codigo_termos(perfil: str) -> str:
-    return _CODIGO_TERMOS.get(docs.normalizar_perfil(perfil) or "cliente", "termos-cliente")
+    # "perfil" segue aceito na URL por compatibilidade com links antigos; o texto é o mesmo.
+    return CODIGO_TERMOS
 
 
 def _pagina(documento, cor: str) -> HTMLResponse:
@@ -84,7 +81,7 @@ def _pagina(documento, cor: str) -> HTMLResponse:
 
 @router.get("/termos-de-uso", response_class=HTMLResponse)
 async def get_termos_de_uso(perfil: str = "cliente"):
-    """Termos de Uso do perfil (cliente | freelancer | proprietario) em HTML"""
+    """Termos de Uso em HTML (o mesmo para cliente, freelancer e proprietário)"""
     return _pagina(_documento(_codigo_termos(perfil)), "#f97316")
 
 

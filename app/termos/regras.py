@@ -88,8 +88,8 @@ def situacao(db: Session, usuario: models.Usuario) -> dict:
         if nascimento:
             bloqueio_idade = idade_em(nascimento) < IDADE_MINIMA_FREELANCER
         else:
-            # Só cobra de quem já tem conta quando os termos do freelancer estiverem publicados.
-            exige_nascimento = docs.versao_atual("termos-freelancer") is not None
+            # Só cobra de quem já tem conta quando os Termos de Uso estiverem publicados.
+            exige_nascimento = docs.versao_atual("termos-uso") is not None
 
     return {
         "perfil": perfil,
