@@ -327,6 +327,40 @@
     var aparelho = iphone ? 'iphone' : /Android/.test(ua) ? 'android' : 'computador';
     document.documentElement.setAttribute('data-aparelho', aparelho);
 
+    // Estatísticas de download (painel ADM). Sem dado pessoal: um número aleatório deste
+    // navegador + de onde a pessoa veio. Falhar aqui nunca impede o download.
+    try {
+      var visitante = localStorage.getItem('bm_visitante');
+      if (!visitante) {
+        visitante = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+          : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem('bm_visitante', visitante);
+      }
+      // Origem da 1ª chegada nesta visita: ?origem=grupo|marketplace|instagram... ou o site anterior.
+      var origem = sessionStorage.getItem('bm_origem');
+      var referencia = sessionStorage.getItem('bm_referencia');
+      if (origem === null) {
+        var q = new URLSearchParams(location.search);
+        origem = (q.get('origem') || q.get('utm_source') || '').slice(0, 40);
+        var anterior = '';
+        try { anterior = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) {}
+        referencia = anterior === location.hostname ? '' : anterior;
+        sessionStorage.setItem('bm_origem', origem);
+        sessionStorage.setItem('bm_referencia', referencia);
+      }
+      var enviarEvento = function (tipo) {
+        var corpo = JSON.stringify({ tipo: tipo, visitante: visitante, origem: origem, referencia: referencia });
+        if (navigator.sendBeacon && navigator.sendBeacon('/api/v1/estatisticas-download/evento', corpo)) return;
+        fetch('/api/v1/estatisticas-download/evento', { method: 'POST', body: corpo, keepalive: true }).catch(function () {});
+      };
+      enviarEvento('acesso_pagina');
+      var sufixo = 'v=' + encodeURIComponent(visitante) + '&o=' + encodeURIComponent(origem) + '&r=' + encodeURIComponent(referencia);
+      document.querySelectorAll('a[href="/apk/latest"]').forEach(function (a) {
+        a.setAttribute('href', '/apk/latest?' + sufixo);
+        a.addEventListener('click', function () { enviarEvento('clique_download'); });
+      });
+    } catch (e) { /* estatística é opcional */ }
+
     fetch('/apk/info', { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (info) {

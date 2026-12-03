@@ -971,6 +971,32 @@ _DASHBOARD_HTML = r"""
                 background: var(--bloco); border: 1px solid var(--borda); border-radius: 12px; color: var(--texto);
             }
             .chat-form textarea:focus { outline: none; border-color: var(--laranja); }
+            /* Estatísticas de downloads */
+            .dl-periodos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+            .dl-periodos .btn { min-height: 40px; padding: 8px 12px; font-size: 13px; }
+            .dl-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+            .dl-tile { background: var(--bloco); border: 1px solid var(--borda); border-radius: 14px; padding: 12px 14px; }
+            .dl-tile .rot { color: var(--cinza); font-size: 12px; font-weight: 700; }
+            .dl-tile .num { font-size: 28px; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
+            .dl-tile .sub { color: var(--cinza); font-size: 11px; margin-top: 4px; }
+            .dl-tile .chave { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
+            .dl-bloco { background: var(--bloco); border: 1px solid var(--borda); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
+            .dl-bloco h4 { color: var(--laranja); font-size: 13px; font-weight: 800; margin-bottom: 8px; }
+            .dl-tab { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+            .dl-tab th, .dl-tab td { padding: 6px 4px; border-bottom: 1px solid var(--borda); text-align: right; }
+            .dl-tab th { color: var(--cinza); font-weight: 700; font-size: 11px; }
+            .dl-tab th:first-child, .dl-tab td:first-child { text-align: left; }
+            .dl-tab tr:last-child td { border-bottom: none; }
+            .dl-legenda { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #e5e7eb; margin-bottom: 6px; }
+            .dl-legenda span::before { content: ''; display: inline-block; width: 14px; height: 2px; margin-right: 6px; vertical-align: 3px; background: var(--cor); }
+            .dl-grafico { position: relative; }
+            .dl-grafico svg { display: block; width: 100%; height: auto; }
+            .dl-dica {
+                position: absolute; pointer-events: none; background: #0b1020; border: 1px solid var(--borda);
+                border-radius: 10px; padding: 8px 10px; font-size: 12px; color: #e5e7eb; white-space: nowrap; display: none;
+            }
+            .dl-dica b { display: block; margin-bottom: 4px; }
+            .dl-nota { color: var(--cinza); font-size: 12px; line-height: 1.5; margin-bottom: 14px; }
         </style>
     </head>
     <body>
@@ -1178,6 +1204,7 @@ _DASHBOARD_HTML = r"""
                         ${linha('👥', 'CLIENTES', '', "ir('clientes')", '', true)}
                         ${linha('💰', 'PAGAMENTOS DE FREELANCERS', '', "ir('pagamentos')", '', true)}
                         ${linha('🤝', 'HISTÓRICO DE CONEXÕES', 'Diárias confirmadas entre proprietários e freelancers', "ir('conexoes')", '', true)}
+                        ${linha('📈', 'ESTATÍSTICAS DE DOWNLOADS', 'Acessos, cliques, downloads e instalações do app', "ir('downloads')", '', true)}
                         <div id="linhaAtendimento"></div>
                     </div>`;
                 // A linha só aparece para quem o backend reconhece como ADM.
@@ -1819,6 +1846,194 @@ _DASHBOARD_HTML = r"""
                     const box = document.getElementById('lista');
                     if (box) box.innerHTML = erroHtml(err);
                 }
+            };
+
+            // ---------------------------------------------------------------
+            // Estatísticas de downloads: /api/downloads/*. Só leitura, só ADM.
+            // Dias contados no fuso de São Paulo (o backend já agrupa por dia_sp).
+            // ---------------------------------------------------------------
+            const DL_TIPOS = {
+                acesso_pagina: { rotulo: 'Acessos à página de instalação', curto: 'Acessos', explica: 'Abriram /baixar. Não é download.' },
+                clique_download: { rotulo: 'Cliques no botão de download', curto: 'Cliques', cor: '#338ced', explica: 'Tocaram em "Baixar para Android".' },
+                download_iniciado: { rotulo: 'Downloads de APK iniciados', curto: 'Downloads', cor: '#e76624', explica: 'O servidor começou a enviar o APK. Não garante que terminou nem que instalou.' },
+                instalacao_confirmada: { rotulo: 'Instalações confirmadas', curto: 'Instalações', cor: '#00a888', explica: '1ª abertura do app instalado no aparelho (APK ou atalho/PWA).' },
+            };
+            const DL_ORIGENS = { grupo: 'Grupos (WhatsApp/Telegram)', marketplace: 'Marketplace', redes_sociais: 'Redes sociais', link_direto: 'Link direto', outros: 'Outros sites' };
+            const DL_PLATAFORMAS = { android: 'Android', iphone: 'iPhone/iPad', computador: 'Computador', outro: 'Outro' };
+            const DL_PERIODOS = [['hoje', 'HOJE'], ['ontem', 'ONTEM'], ['7d', '7 DIAS'], ['30d', '30 DIAS'], ['personalizado', 'PERSONALIZADO']];
+            const filtroDownloads = { periodo: '7d', de: '', ate: '', tipo: '', limite: 50 };
+            const fmtN = n => Number(n || 0).toLocaleString('pt-BR');
+
+            function periodoDownloads(p) {
+                filtroDownloads.periodo = p;
+                filtroDownloads.limite = 50;
+                render('downloads', {});
+            }
+
+            function paramsDownloads(extra) {
+                const p = new URLSearchParams({ periodo: filtroDownloads.periodo });
+                if (filtroDownloads.periodo === 'personalizado') {
+                    p.set('de', filtroDownloads.de);
+                    p.set('ate', filtroDownloads.ate);
+                }
+                Object.entries(extra || {}).forEach(([k, v]) => { if (v) p.set(k, v); });
+                return p.toString();
+            }
+
+            function graficoDownloads(serie) {
+                const series = ['clique_download', 'download_iniciado', 'instalacao_confirmada'];
+                const L = 34, R = 10, T = 10, B = 26, W = 640, H = 220;
+                const n = serie.length;
+                const maxV = Math.max(1, ...serie.flatMap(d => series.map(s => d[s])));
+                const passo = maxV <= 5 ? 1 : Math.ceil(maxV / 4 / Math.pow(10, Math.floor(Math.log10(maxV / 4)))) * Math.pow(10, Math.floor(Math.log10(maxV / 4)));
+                const topo = Math.ceil(maxV / passo) * passo;
+                const x = i => n === 1 ? (L + (W - R)) / 2 : L + i * (W - L - R) / (n - 1);
+                const y = v => T + (H - T - B) * (1 - v / topo);
+                let g = '';
+                for (let v = 0; v <= topo; v += passo) {
+                    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#22304f" stroke-width="1"/>`
+                        + `<text x="${L - 6}" y="${y(v) + 4}" fill="#9ca3af" font-size="11" text-anchor="end">${v}</text>`;
+                }
+                const cada = Math.max(1, Math.ceil(n / 7));
+                serie.forEach((d, i) => {
+                    if (i % cada === 0 || i === n - 1) g += `<text x="${x(i)}" y="${H - 8}" fill="#9ca3af" font-size="11" text-anchor="${i === n - 1 && n > 1 ? 'end' : i === 0 && n > 1 ? 'start' : 'middle'}">${d.dia.slice(8, 10)}/${d.dia.slice(5, 7)}</text>`;
+                });
+                series.forEach(s => {
+                    const cor = DL_TIPOS[s].cor;
+                    if (n > 1) g += `<polyline fill="none" stroke="${cor}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${serie.map((d, i) => x(i) + ',' + y(d[s])).join(' ')}"/>`;
+                    if (n <= 31) serie.forEach((d, i) => { g += `<circle cx="${x(i)}" cy="${y(d[s])}" r="4" fill="${cor}" stroke="#121a2e" stroke-width="2"/>`; });
+                });
+                g += `<line id="dlCruz" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="#9ca3af" stroke-width="1" stroke-dasharray="3 3" visibility="hidden"/>`;
+                g += `<rect id="dlAlvo" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/>`;
+                const legenda = series.map(s => `<span style="--cor:${DL_TIPOS[s].cor}">${DL_TIPOS[s].curto}</span>`).join('');
+                return {
+                    html: `<div class="dl-legenda">${legenda}</div><div class="dl-grafico" id="dlGrafico">
+                        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução diária de cliques, downloads e instalações">${g}</svg>
+                        <div class="dl-dica" id="dlDica"></div></div>`,
+                    ligar() {
+                        const alvo = document.getElementById('dlAlvo');
+                        const svg = alvo && alvo.ownerSVGElement;
+                        if (!svg) return;
+                        const cruz = document.getElementById('dlCruz'), dica = document.getElementById('dlDica'), caixa = document.getElementById('dlGrafico');
+                        const mover = ev => {
+                            const pt = ev.touches ? ev.touches[0] : ev;
+                            const r = svg.getBoundingClientRect();
+                            const vx = (pt.clientX - r.left) * W / r.width;
+                            const i = n === 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round((vx - L) / ((W - L - R) / (n - 1)))));
+                            const d = serie[i];
+                            cruz.setAttribute('x1', x(i)); cruz.setAttribute('x2', x(i)); cruz.setAttribute('visibility', 'visible');
+                            dica.innerHTML = `<b>${dataBR(d.dia)}</b>` + series.map(s => `<div><span style="color:${DL_TIPOS[s].cor}">●</span> ${DL_TIPOS[s].curto}: <b style="display:inline">${fmtN(d[s])}</b></div>`).join('')
+                                + `<div style="color:#9ca3af">Acessos à página: ${fmtN(d.acesso_pagina)}</div>`;
+                            dica.style.display = 'block';
+                            const px = x(i) * r.width / W;
+                            dica.style.left = Math.max(0, Math.min(r.width - dica.offsetWidth, px - dica.offsetWidth / 2)) + 'px';
+                            dica.style.top = '0px';
+                        };
+                        const sair = () => { cruz.setAttribute('visibility', 'hidden'); dica.style.display = 'none'; };
+                        alvo.addEventListener('mousemove', mover);
+                        alvo.addEventListener('touchstart', mover, { passive: true });
+                        alvo.addEventListener('touchmove', mover, { passive: true });
+                        alvo.addEventListener('mouseleave', sair);
+                        caixa.addEventListener('touchend', () => setTimeout(sair, 1800));
+                    },
+                };
+            }
+
+            function tabelaPorDimensao(titulo, dados, nomes) {
+                const linhas = Object.entries(dados).filter(([, v]) => Object.values(v).some(Boolean));
+                if (!linhas.length) return '';
+                return `<div class="dl-bloco"><h4>${titulo}</h4><table class="dl-tab"><tr><th></th><th>Acessos</th><th>Cliques</th><th>Downloads</th><th>Instalações</th></tr>`
+                    + linhas.map(([k, v]) => `<tr><td>${esc(nomes[k] || k)}</td><td>${fmtN(v.acesso_pagina)}</td><td>${fmtN(v.clique_download)}</td><td>${fmtN(v.download_iniciado)}</td><td>${fmtN(v.instalacao_confirmada)}</td></tr>`).join('')
+                    + '</table></div>';
+            }
+
+            VIEWS.downloads = async () => {
+                const f = filtroDownloads;
+                app.innerHTML = topo('📈 ESTATÍSTICAS DE DOWNLOADS') + `
+                    <div class="dl-periodos">${DL_PERIODOS.map(([v, r]) =>
+                        `<button class="btn ${f.periodo === v ? 'btn-laranja' : 'btn-neutro'}" onclick="periodoDownloads('${v}')">${r}</button>`).join('')}</div>
+                    ${f.periodo === 'personalizado' ? `
+                    <div class="segmento">
+                        <label style="color:var(--cinza);font-size:12px">De
+                            <input class="busca" type="date" value="${esc(f.de)}" onchange="filtroDownloads.de=this.value; if (filtroDownloads.de && filtroDownloads.ate) render('downloads', {})" style="margin:4px 0 0"></label>
+                        <label style="color:var(--cinza);font-size:12px">Até
+                            <input class="busca" type="date" value="${esc(f.ate)}" onchange="filtroDownloads.ate=this.value; if (filtroDownloads.de && filtroDownloads.ate) render('downloads', {})" style="margin:4px 0 0"></label>
+                    </div>` : ''}
+                    <div id="dlCorpo"><div class="carregando">Carregando...</div></div>`;
+                const box = document.getElementById('dlCorpo');
+                if (f.periodo === 'personalizado' && !(f.de && f.ate)) {
+                    box.innerHTML = '<div class="vazio">Escolha as datas de início e fim.</div>';
+                    return;
+                }
+                try {
+                    const [r, ev] = await Promise.all([
+                        api('/downloads/resumo?' + paramsDownloads()),
+                        api('/downloads/eventos?' + paramsDownloads({ tipo: f.tipo, limite: f.limite })),
+                    ]);
+                    if (viewAtual !== 'downloads') return;
+                    const per = r.periodo.de === r.periodo.ate ? dataBR(r.periodo.de) : `${dataBR(r.periodo.de)} a ${dataBR(r.periodo.ate)}`;
+                    document.getElementById('tituloSub').textContent = `Período: ${per} (horário de Brasília)`;
+
+                    const tiles = Object.entries(DL_TIPOS).map(([k, t]) => `
+                        <div class="dl-tile">
+                            <div class="rot">${t.cor ? `<span class="chave" style="background:${t.cor}"></span>` : ''}${t.rotulo}</div>
+                            <div class="num">${fmtN(r.totais[k])}</div>
+                            <div class="sub">Total desde o início: ${fmtN(r.totais_gerais[k])}</div>
+                        </div>`).join('');
+
+                    const dif = (h, o) => {
+                        const d = h - o;
+                        const pct = o ? ` (${d > 0 ? '+' : ''}${Math.round(d / o * 100)}%)` : '';
+                        return `${d > 0 ? '▲ +' : d < 0 ? '▼ ' : ''}${fmtN(d)}${pct}`;
+                    };
+                    const comparacao = `<div class="dl-bloco"><h4>ONTEM × HOJE</h4><table class="dl-tab">
+                        <tr><th></th><th>Ontem</th><th>Hoje (até agora)</th><th>Diferença</th></tr>
+                        ${Object.entries(DL_TIPOS).map(([k, t]) => `<tr><td>${t.curto}</td><td>${fmtN(r.ontem[k])}</td><td>${fmtN(r.hoje[k])}</td><td>${dif(r.hoje[k], r.ontem[k])}</td></tr>`).join('')}
+                        </table>
+                        <p class="dl-nota" style="margin:8px 0 0">Downloads hoje: <b style="color:#fff">${fmtN(r.hoje.download_iniciado)}</b> · Downloads ontem: <b style="color:#fff">${fmtN(r.ontem.download_iniciado)}</b></p></div>`;
+
+                    const g = graficoDownloads(r.serie);
+                    const tabelaDias = `<table class="dl-tab"><tr><th>Dia</th><th>Acessos</th><th>Cliques</th><th>Downloads</th><th>Instalações</th></tr>`
+                        + r.serie.slice().reverse().map(d => `<tr><td>${dataBR(d.dia)}</td><td>${fmtN(d.acesso_pagina)}</td><td>${fmtN(d.clique_download)}</td><td>${fmtN(d.download_iniciado)}</td><td>${fmtN(d.instalacao_confirmada)}</td></tr>`).join('')
+                        + '</table>';
+
+                    const meio = r.instalacoes_por_meio || {};
+                    const desde = r.registro_desde ? partesSP(r.registro_desde) : null;
+
+                    const filtroTipo = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px">`
+                        + [['', 'TODOS'], ...Object.entries(DL_TIPOS).map(([k, t]) => [k, t.curto.toUpperCase()])].map(([k, rot]) =>
+                            `<button class="btn ${f.tipo === k ? 'btn-laranja' : 'btn-neutro'}" style="min-height:36px;padding:6px 10px;font-size:12px" onclick="filtroDownloads.tipo='${k}'; filtroDownloads.limite=50; render('downloads', {})">${rot}</button>`).join('')
+                        + '</div>';
+                    const eventos = (ev.itens || []).map(e => {
+                        const [d, h] = partesSP(e.criado_em);
+                        const extra = e.tipo === 'instalacao_confirmada' && e.meio ? ` · ${e.meio === 'apk' ? 'App Android (APK)' : 'Atalho/PWA'}` : '';
+                        return `<tr><td>${d} ${h}</td><td>${esc((DL_TIPOS[e.tipo] || {}).curto || e.tipo)}${extra}</td><td>${esc(DL_ORIGENS[e.origem] || e.origem)}</td><td>${esc(DL_PLATAFORMAS[e.plataforma] || e.plataforma)}</td></tr>`;
+                    }).join('');
+
+                    box.innerHTML = `
+                        <div class="dl-tiles">${tiles}</div>
+                        ${comparacao}
+                        <div class="dl-bloco"><h4>EVOLUÇÃO POR DIA</h4>${g.html}
+                            <details style="margin-top:8px"><summary style="color:var(--cinza);font-size:12px;cursor:pointer">Ver em tabela</summary>${tabelaDias}</details>
+                        </div>
+                        ${tabelaPorDimensao('ORIGEM DO ACESSO', r.por_origem, DL_ORIGENS)}
+                        ${tabelaPorDimensao('PLATAFORMA / DISPOSITIVO', r.por_plataforma, DL_PLATAFORMAS)}
+                        <p class="dl-nota">
+                            Instalações no período: ${fmtN(meio.apk)} pelo app Android (APK) e ${fmtN(meio.pwa)} por atalho/PWA.<br>
+                            ${Object.values(DL_TIPOS).map(t => `<b style="color:#e5e7eb">${t.curto}:</b> ${t.explica}`).join('<br>')}<br>
+                            Cada pessoa conta 1 vez por dia em cada indicador; recarregar a página ou clicar de novo não soma. Instalação conta 1 vez por aparelho.
+                            Atualizações do app instalado não entram em "Downloads".<br>
+                            Origem: use links como <b style="color:#e5e7eb">/baixar?origem=grupo</b>, <b style="color:#e5e7eb">?origem=marketplace</b> ou <b style="color:#e5e7eb">?origem=instagram</b>; sem isso, a origem vem do site anterior, quando o navegador informa.<br>
+                            ${desde ? `Registro iniciado em ${desde[0]} às ${desde[1]}. Antes disso não há dados (não são zeros reais).` : 'Ainda não há nenhum registro.'}
+                        </p>
+                        <div class="dl-bloco"><h4>DETALHAMENTO (mais recentes primeiro)</h4>${filtroTipo}
+                            ${eventos ? `<table class="dl-tab"><tr><th>Data e hora</th><th style="text-align:left">Evento</th><th style="text-align:left">Origem</th><th style="text-align:left">Plataforma</th></tr>${eventos}</table>`
+                                : '<div class="vazio">Nenhum evento neste período.</div>'}
+                            ${(ev.itens || []).length >= f.limite && f.limite < 1000 ? `<button class="btn btn-neutro btn-largo" style="margin-top:10px" onclick="filtroDownloads.limite=Math.min(1000, filtroDownloads.limite + 100); render('downloads', {})">MOSTRAR MAIS</button>` : ''}
+                        </div>`;
+                    box.querySelectorAll('.dl-bloco:last-child .dl-tab td').forEach(td => { if (td.cellIndex > 0) td.style.textAlign = 'left'; });
+                    g.ligar();
+                } catch (err) { box.innerHTML = erroHtml(err); }
             };
 
             VIEWS.cadeiras = async () => {

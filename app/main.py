@@ -42,6 +42,11 @@ from .routes_analytics import router as router_analytics  # 🔴 Rotas de analyt
 from .admin_routes import router as router_admin  # Dashboard web do admin
 from .routes_suporte import router_usuario as router_suporte_usuario, router_admin as router_suporte_admin  # 💬 Chat de suporte
 from .routes_vaga_chat import router as router_vaga_chat  # 💬 Chat privado da vaga de cadeira
+from .estatisticas_download import (  # 📈 Estatísticas de downloads (painel ADM)
+    registrar_download_iniciado,
+    router_admin as router_estat_download_admin,
+    router_publico as router_estat_download,
+)
 from .routes_legais import router as router_legais  # Rotas de termos e privacidade
 from .routes_fixes import router as router_fixes  # Rotas de correções (email verification, cadeiras, avaliacoes)
 from .routes_aprovacoes import router as router_aprovacoes  # Rotas de aprovação bidirecional
@@ -177,6 +182,8 @@ app.include_router(router_alteracao_servico)  # ✂️ Alteração de serviço (
 app.include_router(router_suporte_usuario)  # 💬 Chat de suporte: conversa do usuário com o ADM
 app.include_router(router_suporte_admin)  # 💬 Chat de suporte: setores e respostas no painel ADM
 app.include_router(router_vaga_chat)  # 💬 Chat privado da vaga: dono e freelancer escolhido
+app.include_router(router_estat_download)  # 📈 Eventos de download do site /baixar e 1ª abertura do app
+app.include_router(router_estat_download_admin)  # 📈 ESTATÍSTICAS DE DOWNLOADS no painel ADM
 # Rotas legais (Termos e Privacidade)
 app.include_router(router_legais, prefix="/api/v1")
 
@@ -313,7 +320,7 @@ def _pick_latest_apk(apks: list[pathlib.Path]) -> pathlib.Path | None:
 
 
 @app.get("/apk/latest")
-def download_latest_apk():
+def download_latest_apk(request: Request):
     apks = _list_apk_files()
     if not apks:
         raise HTTPException(status_code=404, detail="Nenhum APK disponivel")
@@ -321,6 +328,8 @@ def download_latest_apk():
     latest = _pick_latest_apk(apks)
     if latest is None:
         raise HTTPException(status_code=404, detail="Nenhum APK disponivel")
+    # Link do site /baixar: conta "download iniciado" (atualizações do app usam /apk/{arquivo}).
+    registrar_download_iniciado(request)
     return FileResponse(
         str(latest),
         media_type="application/vnd.android.package-archive",

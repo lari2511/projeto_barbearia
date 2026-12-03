@@ -1713,3 +1713,25 @@ class RefreshToken(Base):
     expira_em = Column(DateTime, nullable=False, index=True)
     usado_em = Column(DateTime, nullable=True)      # trocado por um novo (rotação)
     revogado_em = Column(DateTime, nullable=True)   # logout, reuso detectado ou conta excluída
+
+
+class EventoDownload(Base):
+    """
+    Estatísticas de download do site /baixar (app/estatisticas_download.py), só para o painel ADM.
+    Tipos: acesso_pagina | clique_download | download_iniciado | instalacao_confirmada.
+    LGPD: sem IP, sem e-mail, sem usuário. `visitante` é um HMAC do identificador aleatório do
+    navegador (ou de IP+navegador do dia, quando não há identificador). Não dá para reverter.
+    `chave_dedup` UNIQUE: o mesmo visitante conta 1 vez por tipo e por dia de São Paulo
+    (instalação: 1 vez por aparelho), então recarregar a página ou clicar de novo não soma.
+    """
+    __tablename__ = "eventos_download"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tipo = Column(String(30), nullable=False, index=True)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)  # UTC
+    dia_sp = Column(Date, nullable=False, index=True)  # dia de São Paulo em que aconteceu
+    origem = Column(String(20), nullable=False, default="link_direto")  # grupo | marketplace | redes_sociais | link_direto | outros
+    plataforma = Column(String(20), nullable=False, default="outro")  # android | iphone | computador | outro
+    meio = Column(String(10), nullable=True)  # instalação: apk | pwa
+    visitante = Column(String(32), nullable=False)
+    chave_dedup = Column(String(120), nullable=False, unique=True)

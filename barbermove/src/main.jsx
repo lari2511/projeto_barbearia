@@ -1,3 +1,5 @@
+// Primeiro import: lê o armazenamento antes de o app gravar qualquer coisa (estatística de instalação).
+import { iniciarRegistroInstalacao } from './utils/registroInstalacao'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
@@ -5,6 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary.jsx'
 import { AppProvider } from './contexts/AppContext.jsx'
 import { reportCrashDirect } from './utils/crashReport'
 import { instalarSessao } from './utils/sessao'
+import { getApiBaseUrl } from './utils/api'
 
 // Token curto + refresh token (renovação automática em 401). Antes de qualquer fetch.
 instalarSessao()
@@ -17,6 +20,9 @@ const isNativeApp = typeof window !== 'undefined' && (
   window.location.protocol === 'ionic:' ||
   window.Capacitor?.isNativePlatform?.() === true
 )
+
+// Painel ADM > Estatísticas de downloads: conta a 1ª abertura do app instalado (APK ou PWA).
+iniciarRegistroInstalacao({ isNativeApp, apiBase: getApiBaseUrl() })
 
 // Guardas de runtime para reduzir fechamento inesperado no app nativo.
 if (isNativeApp && typeof window !== 'undefined') {
