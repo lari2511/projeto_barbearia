@@ -46,6 +46,24 @@ class RealtimeManager:
         for ws in dead:
             self.disconnect(ws)
 
+    async def enviar_para_usuarios(self, payload: dict[str, Any], usuario_ids: set) -> set:
+        """Manda o payload só aos sockets desses usuários; devolve quem estava conectado."""
+        if not self._connections or not usuario_ids:
+            return set()
+        message = json.dumps(payload, ensure_ascii=False, default=_json_default)
+        alcancados, dead = set(), []
+        for ws, usuario_id in list(self._connections.items()):
+            if usuario_id is None or usuario_id not in usuario_ids:
+                continue
+            try:
+                await ws.send_text(message)
+                alcancados.add(usuario_id)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self.disconnect(ws)
+        return alcancados
+
 
 realtime_manager = RealtimeManager()
 

@@ -1735,3 +1735,30 @@ class EventoDownload(Base):
     meio = Column(String(10), nullable=True)  # instalação: apk | pwa
     visitante = Column(String(32), nullable=False)
     chave_dedup = Column(String(120), nullable=False, unique=True)
+
+
+class EnvioNotificacaoAdm(Base):
+    """
+    Histórico da Central de Notificações do ADM (app/central_notificacoes.py).
+    Cada envio grava uma Notificacao (tipo "aviso_adm", referencia_id = id deste envio) por
+    destinatário (o sino do app) e depois tenta tempo real + push. Nunca é apagado.
+    `chave` UNIQUE: o mesmo formulário enviado duas vezes (duplo clique, rede caindo) vira 1 envio.
+    """
+    __tablename__ = "envios_notificacao_adm"
+
+    id = Column(Integer, primary_key=True, index=True)
+    publico = Column(String(20), nullable=False, index=True)  # freelancers | proprietarios | clientes
+    titulo = Column(String(120), nullable=False)
+    mensagem = Column(String(1000), nullable=False)
+    admin_id = Column(Integer, nullable=True)
+    admin_nome = Column(String(255), nullable=True)
+    chave = Column(String(64), nullable=False, unique=True)
+    criado_em = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)  # UTC
+    concluido_em = Column(DateTime, nullable=True)
+    status = Column(String(20), nullable=False, default="ENVIANDO")  # ENVIANDO | CONCLUIDO
+    total_destinatarios = Column(Integer, nullable=False, default=0)  # = avisos gravados no sino
+    tempo_real = Column(Integer, nullable=False, default=0)  # estavam com o app conectado
+    push_enviados = Column(Integer, nullable=False, default=0)
+    push_falhas = Column(Integer, nullable=False, default=0)
+    sem_push = Column(Integer, nullable=False, default=0)  # sem aparelho habilitado ou push desligado
+    push_situacao = Column(String(300), nullable=True)

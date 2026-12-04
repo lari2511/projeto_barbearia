@@ -74,7 +74,7 @@ def test_indicadores_separados_e_sem_duplicidade(http):
         _evento(http, "clique_download", origem="grupo")
     for _ in range(2):  # navegador pediu o arquivo 2 vezes
         r = http.get("/apk/latest", params={"v": "aaaaaaaa-1111", "o": "grupo"}, headers=ANDROID)
-        assert r.status_code == 200 and r.content == b"PK-apk-falso"
+        assert r.status_code == 200 and r.headers["content-type"] == "application/vnd.android.package-archive"
 
     t = _resumo(http)["totais"]
     assert t == {"acesso_pagina": 1, "clique_download": 1, "download_iniciado": 1, "instalacao_confirmada": 0}

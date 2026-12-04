@@ -283,3 +283,19 @@ def enviar_notificacao_agendamento_aprovado(
     except Exception as e:
         print(f"Falha ao notificar aprovação: {e}")
         return False
+
+
+def enviar_push_aviso(token_dispositivo: str, titulo: str, mensagem: str, data: Optional[dict] = None) -> bool:
+    """Push genérico (Central de Notificações do ADM). True só se o FCM aceitou."""
+    if not FIREBASE_DISPONIVEL or not token_dispositivo:
+        return False
+    try:
+        messaging.send(messaging.Message(
+            notification=messaging.Notification(title=titulo, body=mensagem),
+            data={k: str(v) for k, v in (data or {}).items()},
+            token=token_dispositivo,
+        ))
+        return True
+    except Exception as e:
+        logger.warning("Falha no push do aviso do ADM: %s", e)
+        return False

@@ -997,6 +997,17 @@ _DASHBOARD_HTML = r"""
             }
             .dl-dica b { display: block; margin-bottom: 4px; }
             .dl-nota { color: var(--cinza); font-size: 12px; line-height: 1.5; margin-bottom: 14px; }
+            /* Central de notificações */
+            .cn-setor { background: var(--bloco); border: 1px solid var(--borda); border-left: 4px solid var(--cor); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+            .cn-setor h3 { font-size: 16px; font-weight: 800; margin-bottom: 4px; }
+            .cn-setor .sub { color: var(--cinza); font-size: 12px; margin-bottom: 10px; }
+            .cn-setor label { display: block; color: var(--cinza); font-size: 12px; font-weight: 700; margin-bottom: 4px; }
+            .cn-setor .busca { margin-bottom: 10px; }
+            .cn-setor textarea.busca { min-height: 96px; resize: vertical; font-family: inherit; }
+            .cn-cont { color: var(--cinza); font-size: 11px; text-align: right; margin: -6px 0 8px; }
+            .cn-ok { color: var(--verde); font-size: 13px; font-weight: 700; margin-top: 8px; }
+            .cn-erro { color: var(--vermelho); font-size: 13px; font-weight: 700; margin-top: 8px; }
+            .cn-chip { display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--cor); color: #fff; margin-bottom: 6px; }
         </style>
     </head>
     <body>
@@ -1205,6 +1216,7 @@ _DASHBOARD_HTML = r"""
                         ${linha('💰', 'PAGAMENTOS DE FREELANCERS', '', "ir('pagamentos')", '', true)}
                         ${linha('🤝', 'HISTÓRICO DE CONEXÕES', 'Diárias confirmadas entre proprietários e freelancers', "ir('conexoes')", '', true)}
                         ${linha('📈', 'ESTATÍSTICAS DE DOWNLOADS', 'Acessos, cliques, downloads e instalações do app', "ir('downloads')", '', true)}
+                        ${linha('📣', 'CENTRAL DE NOTIFICAÇÕES', 'Enviar aviso para freelancers, proprietários ou clientes', "ir('notificacoesAdm')", '', true)}
                         <div id="linhaAtendimento"></div>
                     </div>`;
                 // A linha só aparece para quem o backend reconhece como ADM.
@@ -2033,6 +2045,118 @@ _DASHBOARD_HTML = r"""
                         </div>`;
                     box.querySelectorAll('.dl-bloco:last-child .dl-tab td').forEach(td => { if (td.cellIndex > 0) td.style.textAlign = 'left'; });
                     g.ligar();
+                } catch (err) { box.innerHTML = erroHtml(err); }
+            };
+
+            // ---------------------------------------------------------------
+            // Central de notificações: /api/central-notificacoes/*. ADM escreve e envia
+            // para TODOS de um público. Grava no sino do app + tempo real + push (se ligado).
+            // ---------------------------------------------------------------
+            const CN_PUBLICOS = {
+                freelancers: { titulo: 'Enviar para Freelancers', nome: 'freelancers', ic: '👤', cor: '#338ced' },
+                proprietarios: { titulo: 'Enviar para Proprietários', nome: 'proprietários de barbearias', ic: '🏪', cor: '#e76624' },
+                clientes: { titulo: 'Enviar para Clientes', nome: 'clientes', ic: '👥', cor: '#00a888' },
+            };
+            const cnRascunho = { freelancers: { titulo: '', mensagem: '' }, proprietarios: { titulo: '', mensagem: '' }, clientes: { titulo: '', mensagem: '' } };
+            const cnChave = {};
+            const cnEnviando = {};
+            const novaChaveCN = () => (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+                : Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+            Object.keys(CN_PUBLICOS).forEach(p => { cnChave[p] = novaChaveCN(); });
+
+            function cnDigitar(p, campo, valor) {
+                cnRascunho[p][campo] = valor;
+                const c = document.getElementById(`cnCont-${p}-${campo}`);
+                if (c) c.textContent = `${valor.length}/${campo === 'titulo' ? 80 : 1000}`;
+            }
+
+            async function cnEnviar(p) {
+                if (cnEnviando[p]) return;
+                const info = CN_PUBLICOS[p];
+                const r = cnRascunho[p];
+                const aviso = document.getElementById(`cnAviso-${p}`);
+                document.querySelectorAll('.cn-ok').forEach(el => el.remove()); // resultado do envio anterior
+                const titulo = r.titulo.trim(), mensagem = r.mensagem.trim();
+                aviso.className = 'cn-erro';
+                if (titulo.length < 3) { aviso.textContent = 'Escreva o título (mínimo 3 caracteres).'; return; }
+                if (mensagem.length < 3) { aviso.textContent = 'Escreva a mensagem (mínimo 3 caracteres).'; return; }
+                aviso.textContent = '';
+                let dest;
+                try { dest = await api(`/central-notificacoes/destinatarios?publico=${p}`); }
+                catch (err) { aviso.textContent = err.message || 'Erro ao contar destinatários.'; return; }
+                if (!dest.total) { aviso.textContent = `Não há ${info.nome} ativos para receber.`; return; }
+                const push = dest.push_ativo_no_servidor
+                    ? `Push com o app fechado: ${dest.com_aparelho_push} aparelho(s) habilitado(s).`
+                    : 'Push com o app fechado está desligado no servidor: o aviso fica no sino do app de todos e aparece na hora para quem estiver com o app aberto.';
+                const ok = confirm(
+                    `CONFIRMAR ENVIO\n\nPúblico: TODOS OS ${info.nome.toUpperCase()} ativos\nDestinatários: ${dest.total}\n\n`
+                    + `Título: ${titulo}\nMensagem: ${mensagem}\n\n${push}\n\nSomente ${info.nome} receberão esta mensagem. Enviar agora?`);
+                if (!ok) return;
+                cnEnviando[p] = true;
+                const botao = document.getElementById(`cnBotao-${p}`);
+                if (botao) { botao.disabled = true; botao.textContent = 'ENVIANDO...'; }
+                try {
+                    const res = await api('/central-notificacoes/enviar', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ publico: p, titulo, mensagem, chave: cnChave[p] }),
+                    });
+                    cnChave[p] = novaChaveCN();
+                    cnRascunho[p] = { titulo: '', mensagem: '' };
+                    render('notificacoesAdm', { enviado: p, total: res.envio.total_destinatarios, repetido: res.ja_enviado });
+                } catch (err) {
+                    aviso.className = 'cn-erro';
+                    aviso.textContent = err.message || 'Erro ao enviar.';
+                    if (botao) { botao.disabled = false; botao.textContent = 'ENVIAR NOTIFICAÇÃO'; }
+                } finally {
+                    cnEnviando[p] = false;
+                }
+            }
+
+            VIEWS.notificacoesAdm = async (params) => {
+                const setores = Object.entries(CN_PUBLICOS).map(([p, info]) => {
+                    const r = cnRascunho[p];
+                    const sucesso = params && params.enviado === p
+                        ? `<div class="cn-ok">✅ ${params.repetido ? 'Este envio já tinha sido feito' : 'Enviado'}: ${params.total} ${info.nome} receberam no sino do app.</div>` : '';
+                    return `
+                        <div class="cn-setor" style="--cor:${info.cor}">
+                            <h3>${info.ic} ${info.titulo.toUpperCase()}</h3>
+                            <div class="sub">Chega somente para ${info.nome} cadastrados e ativos, online ou offline.</div>
+                            <label for="cnT-${p}">Título</label>
+                            <input id="cnT-${p}" class="busca" maxlength="80" value="${esc(r.titulo)}" oninput="cnDigitar('${p}', 'titulo', this.value)" placeholder="Ex.: Novidade no BarberMove">
+                            <div class="cn-cont" id="cnCont-${p}-titulo">${r.titulo.length}/80</div>
+                            <label for="cnM-${p}">Mensagem</label>
+                            <textarea id="cnM-${p}" class="busca" maxlength="1000" oninput="cnDigitar('${p}', 'mensagem', this.value)" placeholder="Escreva a mensagem">${esc(r.mensagem)}</textarea>
+                            <div class="cn-cont" id="cnCont-${p}-mensagem">${r.mensagem.length}/1000</div>
+                            <button class="btn btn-laranja btn-largo" id="cnBotao-${p}" onclick="cnEnviar('${p}')">ENVIAR NOTIFICAÇÃO</button>
+                            <div id="cnAviso-${p}"></div>${sucesso}
+                        </div>`;
+                }).join('');
+                app.innerHTML = topo('📣 CENTRAL DE NOTIFICAÇÕES', 'Escolha o público, escreva e envie') + setores + `
+                    <div class="secao-titulo" style="margin-top:6px">HISTÓRICO DE ENVIOS</div>
+                    <div class="rows" id="cnHistorico"><div class="carregando">Carregando...</div></div>`;
+                const box = document.getElementById('cnHistorico');
+                try {
+                    const h = await api('/central-notificacoes/historico');
+                    if (viewAtual !== 'notificacoesAdm') return;
+                    const itens = h.itens || [];
+                    box.innerHTML = itens.length ? itens.map(e => {
+                        const info = CN_PUBLICOS[e.publico] || { nome: e.publico, cor: 'var(--cinza)', ic: '' };
+                        const [d, hr] = partesSP(e.criado_em);
+                        const entrega = e.status === 'CONCLUIDO'
+                            ? `<p>⚡ Em tempo real (app conectado): ${e.tempo_real} · 📲 Push enviados: ${e.push_enviados}${e.push_falhas ? ` · falhas: ${e.push_falhas}` : ''} · sem push: ${e.sem_push}</p>`
+                                + (e.push_situacao ? `<p style="font-size:12px">ℹ️ ${esc(e.push_situacao)}</p>` : '')
+                            : '<p>⏳ Entregando em tempo real/push...</p>';
+                        return `
+                            <div class="item">
+                                <span class="cn-chip" style="--cor:${info.cor}">${info.ic} ${esc(info.nome.toUpperCase())}</span>
+                                <h3>${esc(e.titulo)}</h3>
+                                <p class="texto">${esc(e.mensagem)}</p>
+                                <p>📅 ${d} às ${hr} · por ${esc(e.admin_nome || 'ADM')}</p>
+                                <p>🔔 Destinatários (sino do app): <b style="color:#fff">${e.total_destinatarios}</b></p>
+                                ${entrega}
+                            </div>`;
+                    }).join('') : '<div class="vazio">Nenhuma notificação enviada ainda.</div>';
                 } catch (err) { box.innerHTML = erroHtml(err); }
             };
 

@@ -232,6 +232,11 @@ export default function App() {
           title: 'Resposta do ADM',
           body: 'Você recebeu uma resposta do ADM. Veja em Perfil > Falar com o ADM.',
         }
+      case 'aviso_adm':
+        // Central de Notificações do ADM: o mesmo aviso também fica no sino.
+        return message?.titulo && message?.mensagem
+          ? { title: String(message.titulo), body: String(message.mensagem) }
+          : null
       case 'vaga_chat_mensagem':
         // Com a conversa aberta a mensagem ja aparece na tela.
         if (chatDaVagaEstaAberto(message?.vaga_id)) return null

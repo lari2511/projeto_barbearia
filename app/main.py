@@ -47,6 +47,7 @@ from .estatisticas_download import (  # 📈 Estatísticas de downloads (painel 
     router_admin as router_estat_download_admin,
     router_publico as router_estat_download,
 )
+from .central_notificacoes import router as router_central_notificacoes  # 📣 Central de Notificações do ADM
 from .routes_legais import router as router_legais  # Rotas de termos e privacidade
 from .routes_fixes import router as router_fixes  # Rotas de correções (email verification, cadeiras, avaliacoes)
 from .routes_aprovacoes import router as router_aprovacoes  # Rotas de aprovação bidirecional
@@ -184,6 +185,7 @@ app.include_router(router_suporte_admin)  # 💬 Chat de suporte: setores e resp
 app.include_router(router_vaga_chat)  # 💬 Chat privado da vaga: dono e freelancer escolhido
 app.include_router(router_estat_download)  # 📈 Eventos de download do site /baixar e 1ª abertura do app
 app.include_router(router_estat_download_admin)  # 📈 ESTATÍSTICAS DE DOWNLOADS no painel ADM
+app.include_router(router_central_notificacoes)  # 📣 CENTRAL DE NOTIFICAÇÕES: ADM envia aviso a um público inteiro
 # Rotas legais (Termos e Privacidade)
 app.include_router(router_legais, prefix="/api/v1")
 
